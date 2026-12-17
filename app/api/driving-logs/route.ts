@@ -84,7 +84,140 @@ export function mapDbRowToDrivingLog(row: any, index: number = 1): HqDrivingLog 
     customerId: row.customer_id,
     eventId: row.event_id,
     eventName: row.event_name,
+    serviceType: typeof row.meta?.serviceType === 'string' ? row.meta.serviceType : undefined,
+    vipExcelSync:
+      row.meta?.vipExcelSync && typeof row.meta.vipExcelSync === 'object'
+        ? row.meta.vipExcelSync
+        : undefined,
   };
+}
+
+interface VipExcelSyncMeta {
+  attempted: boolean;
+  accepted?: boolean;
+  status: 'not_applicable' | 'draft' | 'synced' | 'duplicate' | 'skipped' | 'error';
+  submissionId?: string;
+  message?: string;
+  syncedAt?: string;
+  serviceType?: string;
+}
+
+/**
+ * VIP Limousine Korea ONLY: formats a cockpit.driving_logs row and queues it
+ * into the VIP Excel report workbook pipeline, persisting sync state in meta.
+ * Strictly guarded by hasLegacyExcelAccess(org); non-VIP tenants never run this.
+ */
+async function syncDrivingLogRowToVipExcel(
+  session: {
+    userId: string;
+    org: 'vip_limousine_korea';
+    role: 'hq_admin' | 'driver';
+    driverId?: string;
+    driverName?: string;
+    carNumber?: string;
+    displayName?: string;
+    issuedAt: number;
+    expiresAt: number;
+  },
+  row: Record<string, any>,
+  requestedServiceType?: string
+): Promise<{ row: Record<string, any>; vipExcelSync: VipExcelSyncMeta }> {
+  if (!hasLegacyExcelAccess(session.org)) {
+    return { row, vipExcelSync: { attempted: false, status: 'not_applicable' } };
+  }
+
+  const resolvedServiceType = resolveVipReportServiceType(
+    requestedServiceType || row.meta?.serviceType
+  );
+  const nowIso = new Date().toISOString();
+  let vipExcelSync: VipExcelSyncMeta;
+
+  try {
+    const reportText = formatDrivingLogForVipExcelReport({
+      drivingDate: row.driving_date || '',
+      driverName: row.driver_name || session.driverName || '담당 기사',
+      vehiclePlate: row.vehicle_plate || session.carNumber || '',
+      customerName: row.customer_name || '',
+      passengerCount: row.passenger_count ?? null,
+      clockIn: row.clock_in || '',
+      clockOut: row.clock_out || '',
+      customerServiceStart: row.customer_service_start || '',
+      customerServiceEnd: row.customer_service_end || '',
+      startKm: row.start_km,
+      endKm: row.end_km,
+      distanceKm: row.distance_km,
+      stops: Array.isArray(row.stops) ? row.stops : [],
+      notes: row.notes || '',
+      serviceType: resolvedServiceType,
+    });
+
+    const reportSession = {
+      ...session,
+      role: 'driver' as const,
+      driverId: row.driver_id || session.driverId || session.userId,
+      driverName: row.driver_name || session.driverName || '담당 기사',
+    };
+
+    const submitted = await submitReport(
+      reportSession,
+      reportText,
+      randomUUID(),
+      resolvedServiceType
+    );
+
+    vipExcelSync = {
+      attempted: true,
+      accepted: submitted.accepted,
+      status: submitted.accepted
+        ? submitted.duplicate
+          ? 'duplicate'
+          : 'synced'
+        : 'skipped',
+      submissionId: 'id' in submitted ? submitted.id : undefined,
+      message: submitted.reply,
+      syncedAt: nowIso,
+      serviceType: resolvedServiceType,
+    };
+  } catch (excelErr: any) {
+    console.error('[DrivingLogs] VIP Excel sync failed (non-blocking):', excelErr);
+    vipExcelSync = {
+      attempted: true,
+      accepted: false,
+      status: 'error',
+      message: excelErr?.message || 'Excel 보고서 연동 중 오류가 발생했습니다.',
+      syncedAt: nowIso,
+      serviceType: resolvedServiceType,
+    };
+  }
+
+  const nextMeta = {
+    ...(row.meta && typeof row.meta === 'object' ? row.meta : {}),
+    serviceType: resolvedServiceType,
+    vipExcelSync: {
+      status: vipExcelSync.status,
+      submissionId: vipExcelSync.submissionId,
+      message: vipExcelSync.message,
+      syncedAt: vipExcelSync.syncedAt,
+      serviceType: vipExcelSync.serviceType,
+    },
+  };
+
+  try {
+    const metaUpdate = await supabaseAdmin
+      .from('driving_logs')
+      .update({ meta: nextMeta })
+      .eq('id', row.id)
+      .eq('organization_id', session.org)
+      .select('*')
+      .maybeSingle();
+    if (!metaUpdate.error && metaUpdate.data) {
+      return { row: metaUpdate.data, vipExcelSync };
+    }
+  } catch {
+    // Non-blocking: return merged meta in response even if metadata persistence is skipped in tests.
+  }
+
+  return { row: { ...row, meta: nextMeta }, vipExcelSync };
 }
 
 /**
@@ -408,7 +541,14 @@ export async function POST(req: NextRequest) {
 
     const insertPayload: Record<string, any> = {
       id: targetRowId,
-      meta: { ...(existing?.meta || {}), passengerName: profilePassenger.passengerName, passengerSource:'driver_profile', custodyId: verifiedCustody?.id || null, odoSource: verifiedCustody ? 'server_custody' : 'manual' },
+      meta: {
+        ...(existing?.meta || {}),
+        passengerName: profilePassenger.passengerName,
+        passengerSource: 'driver_profile',
+        custodyId: verifiedCustody?.id || null,
+        odoSource: verifiedCustody ? 'server_custody' : 'manual',
+        ...(serviceType ? { serviceType: resolveVipReportServiceType(serviceType) } : {}),
+      },
       organization_id: auth.session.org,
       booking_id: bookingId || null,
       driver_id: effectiveDriverId,
@@ -510,73 +650,17 @@ export async function POST(req: NextRequest) {
     }
 
     // VIP Limousine Korea ONLY: simultaneously queue the submitted driver-app driving log
-    // into the legacy Excel report pipeline (same queue as the shared /report link).
-    // Strictly scoped via hasLegacyExcelAccess(org); non-VIP tenants never touch legacy Excel.
-    let vipExcelSync: {
-      attempted: boolean;
-      accepted?: boolean;
-      status: 'not_applicable' | 'draft' | 'synced' | 'duplicate' | 'skipped' | 'error';
-      submissionId?: string;
-      message?: string;
-    } = {
+    // into the legacy Excel report pipeline (same queue as the shared /report link)
+    // and persist sync metadata so HQ Driving Logs Management tracks its Excel state.
+    let vipExcelSync: VipExcelSyncMeta = {
       attempted: false,
       status: isSubmitting ? 'not_applicable' : 'draft',
     };
 
     if (isSubmitting && hasLegacyExcelAccess(auth.session.org)) {
-      try {
-        const reportText = formatDrivingLogForVipExcelReport({
-          drivingDate: confirmedRow.driving_date || drivingDate,
-          driverName: confirmedRow.driver_name || effectiveDriverName,
-          vehiclePlate: confirmedRow.vehicle_plate || vehiclePlate || auth.session.carNumber || '',
-          customerName: confirmedRow.customer_name || customerName || '',
-          passengerCount: confirmedRow.passenger_count ?? null,
-          clockIn: confirmedRow.clock_in || clockIn || '',
-          clockOut: confirmedRow.clock_out || clockOut || '',
-          customerServiceStart: confirmedRow.customer_service_start || customerServiceStart || '',
-          customerServiceEnd: confirmedRow.customer_service_end || customerServiceEnd || '',
-          startKm: confirmedRow.start_km,
-          endKm: confirmedRow.end_km,
-          distanceKm: confirmedRow.distance_km,
-          stops: Array.isArray(confirmedRow.stops) ? confirmedRow.stops : incomingStops,
-          notes: confirmedRow.notes ?? notes ?? '',
-          serviceType,
-        });
-
-        const reportSession = {
-          ...auth.session,
-          role: 'driver' as const,
-          driverId: effectiveDriverId,
-          driverName: confirmedRow.driver_name || effectiveDriverName,
-        };
-
-        const submitted = await submitReport(
-          reportSession,
-          reportText,
-          randomUUID(),
-          resolveVipReportServiceType(serviceType)
-        );
-
-        vipExcelSync = {
-          attempted: true,
-          accepted: submitted.accepted,
-          status: submitted.accepted
-            ? submitted.duplicate
-              ? 'duplicate'
-              : 'synced'
-            : 'skipped',
-          submissionId: 'id' in submitted ? submitted.id : undefined,
-          message: submitted.reply,
-        };
-      } catch (excelErr: any) {
-        console.error('[DrivingLogs POST] VIP Excel simultaneous sync failed (non-blocking):', excelErr);
-        vipExcelSync = {
-          attempted: true,
-          accepted: false,
-          status: 'error',
-          message: excelErr?.message || 'Excel 보고서 연동 중 오류가 발생했습니다.',
-        };
-      }
+      const synced = await syncDrivingLogRowToVipExcel(auth.session, confirmedRow, serviceType);
+      confirmedRow = synced.row;
+      vipExcelSync = synced.vipExcelSync;
     }
 
     return NextResponse.json({
@@ -608,7 +692,7 @@ export async function PUT(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { id, status, reviewNotes, patch } = body;
+    const { id, status, reviewNotes, patch, syncVipExcel, serviceType } = body;
 
     if (!id) {
       return NextResponse.json(
@@ -662,6 +746,9 @@ export async function PUT(req: NextRequest) {
     } else if (status === '승인 완료') {
       actionType = 'approved';
       auditMessage = reviewNotes ? `승인 완료: ${reviewNotes}` : '검토 후 승인 완료되었습니다.';
+    } else if (syncVipExcel) {
+      actionType = 'submission';
+      auditMessage = `${actor}가 VIP Excel 보고서로 전송을 요청했습니다.`;
     } else if (patch) {
       actionType = 'submission';
       auditMessage = `${actor}가 운행일지 데이터를 수정했습니다.`;
@@ -687,13 +774,44 @@ export async function PUT(req: NextRequest) {
       if (reviewNotes !== undefined) updatePayload.review_notes = reviewNotes;
     }
 
+    const nextMeta: Record<string, any> = {
+      ...(existing.meta && typeof existing.meta === 'object' ? existing.meta : {}),
+    };
+    let metaChanged = false;
+
+    if (serviceType) {
+      nextMeta.serviceType = resolveVipReportServiceType(serviceType);
+      metaChanged = true;
+    }
+
     if (patch && typeof patch === 'object') {
+      if (patch.customerName !== undefined) updatePayload.customer_name = String(patch.customerName).trim();
+      if (patch.vehiclePlate !== undefined) updatePayload.vehicle_plate = String(patch.vehiclePlate).trim();
+      if (patch.vehicleModel !== undefined) updatePayload.vehicle_model = String(patch.vehicleModel).trim();
+      if (patch.clockIn !== undefined) updatePayload.clock_in = patch.clockIn || null;
+      if (patch.clockOut !== undefined) updatePayload.clock_out = patch.clockOut || null;
+      if (patch.totalDutyHours !== undefined) updatePayload.total_duty_hours = patch.totalDutyHours || '';
+      if (patch.startKm !== undefined || patch.endKm !== undefined) {
+        const sKm = patch.startKm !== undefined ? formatOdoNum(patch.startKm) : formatOdoNum(existing.start_km);
+        const eKm = patch.endKm !== undefined ? formatOdoNum(patch.endKm) : formatOdoNum(existing.end_km);
+        updatePayload.start_km = sKm;
+        updatePayload.end_km = eKm;
+        updatePayload.distance_km = eKm >= sKm && eKm > 0 ? eKm - sKm : formatOdoNum(existing.distance_km);
+      }
       if (patch.customerServiceStart !== undefined) updatePayload.customer_service_start = patch.customerServiceStart;
       if (patch.customerServiceEnd !== undefined) updatePayload.customer_service_end = patch.customerServiceEnd;
       if (patch.garageDepartureTime !== undefined) updatePayload.garage_departure_time = patch.garageDepartureTime;
       if (patch.garageArrivalTime !== undefined) updatePayload.garage_arrival_time = patch.garageArrivalTime;
       if (patch.notes !== undefined) updatePayload.notes = patch.notes;
       if (patch.stops !== undefined) updatePayload.stops = patch.stops;
+      if (patch.serviceType !== undefined) {
+        nextMeta.serviceType = resolveVipReportServiceType(patch.serviceType);
+        metaChanged = true;
+      }
+    }
+
+    if (metaChanged) {
+      updatePayload.meta = nextMeta;
     }
 
     const { data: updatedRow, error: updateErr } = await supabaseAdmin
@@ -710,15 +828,90 @@ export async function PUT(req: NextRequest) {
       );
     }
 
+    let finalRow = updatedRow;
+    let vipExcelSync: VipExcelSyncMeta | undefined;
+    const existingSyncStatus = finalRow.meta?.vipExcelSync?.status;
+    const shouldSyncVipExcel =
+      hasLegacyExcelAccess(auth.session.org) &&
+      (Boolean(syncVipExcel) ||
+        (status === '승인 완료' && existingSyncStatus !== 'synced' && existingSyncStatus !== 'duplicate'));
+
+    if (shouldSyncVipExcel) {
+      const synced = await syncDrivingLogRowToVipExcel(
+        auth.session,
+        finalRow,
+        serviceType || patch?.serviceType
+      );
+      finalRow = synced.row;
+      vipExcelSync = synced.vipExcelSync;
+    }
+
     return NextResponse.json({
       ok: true,
-      log: mapDbRowToDrivingLog(updatedRow),
+      log: mapDbRowToDrivingLog(finalRow),
+      ...(vipExcelSync ? { vipExcelSync } : {}),
       message: '운행일지 상태가 성공적으로 갱신되었습니다.',
     });
   } catch (err: any) {
     console.error('[DrivingLogs PUT] Error:', err);
     return NextResponse.json(
       { ok: false, error: err.message || '상태 수정 중 오류가 발생했습니다.' },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * DELETE: HQ Admin Driving Log Removal
+ * Strictly requires HQ Admin auth and organization boundary verification.
+ */
+export async function DELETE(req: NextRequest) {
+  try {
+    const auth = await requireHqAdmin(req);
+    if (!auth.ok || !auth.session) {
+      return NextResponse.json({ ok: false, error: auth.error }, { status: auth.statusCode });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get('id')?.trim() || '';
+    if (!id || !isValidUuid(id)) {
+      return NextResponse.json(
+        { ok: false, error: '삭제할 운행일지 UUID가 필요합니다.' },
+        { status: 400 }
+      );
+    }
+
+    const { data: existing, error: findErr } = await supabaseAdmin
+      .from('driving_logs')
+      .select('id, organization_id')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (findErr) {
+      return NextResponse.json({ ok: false, error: `DB 조회 실패: ${findErr.message}` }, { status: 500 });
+    }
+    if (!existing) {
+      return NextResponse.json({ ok: false, error: '삭제할 운행일지를 찾을 수 없습니다.' }, { status: 404 });
+    }
+    if (existing.organization_id !== auth.session.org) {
+      return NextResponse.json({ ok: false, error: '해당 조직의 운행일지를 삭제할 권한이 없습니다.' }, { status: 403 });
+    }
+
+    const { error: delErr } = await supabaseAdmin
+      .from('driving_logs')
+      .delete()
+      .eq('id', id)
+      .eq('organization_id', auth.session.org);
+
+    if (delErr) {
+      return NextResponse.json({ ok: false, error: `운행일지 삭제 실패: ${delErr.message}` }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, id, message: '운행일지가 삭제되었습니다.' });
+  } catch (err: any) {
+    console.error('[DrivingLogs DELETE] Error:', err);
+    return NextResponse.json(
+      { ok: false, error: err.message || '운행일지 삭제 중 오류가 발생했습니다.' },
       { status: 500 }
     );
   }

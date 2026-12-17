@@ -990,6 +990,18 @@ export async function submitDriverLogToHqDb(
   }
 }
 
+function replaceLogInStore(updatedLog: HqDrivingLog) {
+  const existing = getHqDrivingLogs();
+  const idx = existing.findIndex((l) => l.id === updatedLog.id);
+  if (idx >= 0) {
+    const next = [...existing];
+    next[idx] = { ...updatedLog, no: existing[idx].no };
+    saveHqDrivingLogs(next);
+  } else {
+    saveHqDrivingLogs([updatedLog, ...existing]);
+  }
+}
+
 /**
  * Update driving log status in Supabase DB via /api/driving-logs
  */
@@ -1003,11 +1015,13 @@ export async function updateHqDrivingLogStatusDb(
     const res = await fetch('/api/driving-logs', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ id: logId, status: newStatus, reviewNotes: reason }),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok) {
-      updateHqDrivingLogStatus(logId, newStatus, reason, actor);
+      if (data.log) replaceLogInStore(data.log);
+      else updateHqDrivingLogStatus(logId, newStatus, reason, actor);
       return true;
     }
     return false;
@@ -1023,20 +1037,70 @@ export async function updateHqDrivingLogDb(
   logId: string,
   patch: Partial<HqDrivingLog>,
   actor: string = '본사 관리자'
-): Promise<boolean> {
+): Promise<{ ok: boolean; log?: HqDrivingLog; error?: string }> {
   try {
     const res = await fetch('/api/driving-logs', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ id: logId, patch }),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok) {
-      updateHqDrivingLog(logId, patch, actor);
-      return true;
+      if (data.log) replaceLogInStore(data.log);
+      else updateHqDrivingLog(logId, patch, actor);
+      return { ok: true, log: data.log };
     }
-    return false;
-  } catch {
-    return false;
+    return { ok: false, error: data.error || '운행일지 수정에 실패했습니다.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || '네트워크 오류가 발생했습니다.' };
+  }
+}
+
+/**
+ * Explicitly sync or re-sync a driving log to the VIP Excel report pipeline
+ * directly from HQ Driving Logs Management.
+ */
+export async function syncHqDrivingLogVipExcelDb(
+  logId: string,
+  serviceType?: string
+): Promise<{ ok: boolean; log?: HqDrivingLog; vipExcelSync?: VipExcelSyncResult; error?: string }> {
+  try {
+    const res = await fetch('/api/driving-logs', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ id: logId, syncVipExcel: true, serviceType }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      if (data.log) replaceLogInStore(data.log);
+      return { ok: true, log: data.log, vipExcelSync: data.vipExcelSync };
+    }
+    return { ok: false, error: data.error || 'Excel 보고서 연동에 실패했습니다.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || '네트워크 오류가 발생했습니다.' };
+  }
+}
+
+/**
+ * Delete a driving log from Supabase DB via /api/driving-logs (HQ Admin only)
+ */
+export async function deleteHqDrivingLogDb(
+  logId: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`/api/driving-logs?id=${encodeURIComponent(logId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      saveHqDrivingLogs(getHqDrivingLogs().filter((l) => l.id !== logId));
+      return { ok: true };
+    }
+    return { ok: false, error: data.error || '운행일지 삭제에 실패했습니다.' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || '네트워크 오류가 발생했습니다.' };
   }
 }

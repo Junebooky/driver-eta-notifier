@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Clock,
@@ -14,17 +14,25 @@ import {
   Check,
   Edit3,
   X,
+  FileSpreadsheet,
+  Trash2,
+  Save,
 } from 'lucide-react';
 import { HqDrivingLog } from '@/types/drivingLogHq';
 import { haptics } from '@/utils/haptics';
-import { HqBadge, HqButton, HqCard, HqSectionTitle, HqTextarea } from '@/components/hq/ui';
+import { HqBadge, HqButton, HqCard, HqFieldLabel, HqInput, HqSectionTitle, HqTextarea } from '@/components/hq/ui';
 import { HqModal } from '@/components/hq/ui/HqModal';
+import { REPORT_SERVICE_TYPES, type ReportServiceType } from '@/utils/reportServiceTypes';
+import { useTenantPresentation } from '@/components/taas/TenantPresentation';
 
 export interface HqDrivingLogDetailPanelProps {
   log: HqDrivingLog | null;
   onApprove: (logId: string) => void;
   onRequestRevision: (logId: string, reason: string) => void;
   onReject: (logId: string, reason: string) => void;
+  onUpdateLog?: (logId: string, patch: Partial<HqDrivingLog>) => Promise<boolean>;
+  onSyncVipExcel?: (logId: string, serviceType?: string) => Promise<boolean>;
+  onDeleteLog?: (logId: string) => Promise<boolean>;
   onClose?: () => void;
   isModal?: boolean;
 }
@@ -83,11 +91,52 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
   onApprove,
   onRequestRevision,
   onReject,
+  onUpdateLog,
+  onSyncVipExcel,
+  onDeleteLog,
   onClose,
   isModal = false,
 }) => {
+  const brand = useTenantPresentation();
+  const showVipExcelControls = !brand || Boolean(brand.legacyReportExcel);
+
   const [modalAction, setModalAction] = useState<'revision' | 'reject' | null>(null);
   const [reasonText, setReasonText] = useState('');
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // Inline HQ edit mode state
+  const [isEditing, setIsEditing] = useState(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [editCustomerName, setEditCustomerName] = useState('');
+  const [editVehiclePlate, setEditVehiclePlate] = useState('');
+  const [editClockIn, setEditClockIn] = useState('');
+  const [editClockOut, setEditClockOut] = useState('');
+  const [editStartKm, setEditStartKm] = useState('');
+  const [editEndKm, setEditEndKm] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+
+  // VIP Excel sync controls
+  const [vipServiceType, setVipServiceType] = useState<ReportServiceType>('의전');
+  const [isSyncingExcel, setIsSyncingExcel] = useState(false);
+
+  useEffect(() => {
+    if (!log) return;
+    setIsEditing(false);
+    setEditCustomerName(log.customerName || '');
+    setEditVehiclePlate(log.vehiclePlate || '');
+    setEditClockIn(log.clockIn || '');
+    setEditClockOut(log.clockOut || '');
+    setEditStartKm(log.startKm || '');
+    setEditEndKm(log.endKm || '');
+    setEditNotes(log.notes || '');
+    const st = log.serviceType || log.vipExcelSync?.serviceType;
+    if (st && (REPORT_SERVICE_TYPES as readonly string[]).includes(st)) {
+      setVipServiceType(st as ReportServiceType);
+    } else {
+      setVipServiceType('의전');
+    }
+  }, [log?.id, log?.customerName, log?.vehiclePlate, log?.clockIn, log?.clockOut, log?.startKm, log?.endKm, log?.notes, log?.serviceType, log?.vipExcelSync?.serviceType]);
 
   if (!log) {
     if (isModal) return null;
@@ -119,6 +168,55 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
     onClose?.();
   };
 
+  const handleSaveEdit = async () => {
+    if (!log || !onUpdateLog || isSavingEdit) return;
+    setIsSavingEdit(true);
+    try {
+      const ok = await onUpdateLog(log.id, {
+        customerName: editCustomerName.trim(),
+        vehiclePlate: editVehiclePlate.trim(),
+        clockIn: editClockIn.trim(),
+        clockOut: editClockOut.trim(),
+        startKm: editStartKm.trim(),
+        endKm: editEndKm.trim(),
+        notes: editNotes,
+        ...(showVipExcelControls ? { serviceType: vipServiceType } : {}),
+      });
+      if (ok) {
+        haptics.success();
+        setIsEditing(false);
+      }
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleSyncVipExcel = async () => {
+    if (!log || !onSyncVipExcel || isSyncingExcel) return;
+    setIsSyncingExcel(true);
+    try {
+      const ok = await onSyncVipExcel(log.id, vipServiceType);
+      if (ok) haptics.success();
+    } finally {
+      setIsSyncingExcel(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!log || !onDeleteLog || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      const ok = await onDeleteLog(log.id);
+      if (ok) {
+        haptics.success();
+        setShowDeleteConfirm(false);
+        onClose?.();
+      }
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const statusBadge = renderLogStatusBadge(log.status);
   const subtitle = `${log.submittedDate || log.drivingDate} · ${log.driverName} 기사 · No. ${log.no}`;
 
@@ -126,11 +224,109 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
     <div className="space-y-4">
       {/* 1. 운행 요약 */}
       <HqCard className="space-y-3 p-4 sm:p-5">
-        <HqSectionTitle>
-          <FileText className="size-4 text-[#1E60F3]" />
-          운행 요약
-        </HqSectionTitle>
+        <div className="flex items-center justify-between gap-2">
+          <HqSectionTitle>
+            <FileText className="size-4 text-[#1E60F3]" />
+            운행 요약
+          </HqSectionTitle>
+          {onUpdateLog && (
+            isEditing ? (
+              <div className="flex items-center gap-1.5">
+                <HqButton
+                  variant="subtle"
+                  size="sm"
+                  disabled={isSavingEdit}
+                  onClick={() => setIsEditing(false)}
+                >
+                  취소
+                </HqButton>
+                <HqButton
+                  variant="primary"
+                  size="sm"
+                  loading={isSavingEdit}
+                  onClick={handleSaveEdit}
+                >
+                  <Save className="size-3.5" />
+                  저장
+                </HqButton>
+              </div>
+            ) : (
+              <HqButton
+                variant="subtle"
+                size="sm"
+                onClick={() => {
+                  haptics.lightTap();
+                  setIsEditing(true);
+                }}
+              >
+                <Edit3 className="size-3.5" />
+                내용 수정
+              </HqButton>
+            )
+          )}
+        </div>
 
+        {isEditing ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <HqFieldLabel>고객명</HqFieldLabel>
+              <HqInput
+                value={editCustomerName}
+                onChange={(e) => setEditCustomerName(e.target.value)}
+                placeholder="고객사 / 고객명"
+              />
+            </div>
+            <div className="space-y-1">
+              <HqFieldLabel>차량번호</HqFieldLabel>
+              <HqInput
+                value={editVehiclePlate}
+                onChange={(e) => setEditVehiclePlate(e.target.value)}
+                placeholder="예: 116허 1336"
+              />
+            </div>
+            <div className="space-y-1">
+              <HqFieldLabel>출근 시각 (HH:MM)</HqFieldLabel>
+              <HqInput
+                value={editClockIn}
+                onChange={(e) => setEditClockIn(e.target.value)}
+                placeholder="09:00"
+              />
+            </div>
+            <div className="space-y-1">
+              <HqFieldLabel>퇴근 시각 (HH:MM)</HqFieldLabel>
+              <HqInput
+                value={editClockOut}
+                onChange={(e) => setEditClockOut(e.target.value)}
+                placeholder="18:00"
+              />
+            </div>
+            <div className="space-y-1">
+              <HqFieldLabel>시작 km</HqFieldLabel>
+              <HqInput
+                value={editStartKm}
+                onChange={(e) => setEditStartKm(e.target.value)}
+                placeholder="18,520"
+              />
+            </div>
+            <div className="space-y-1">
+              <HqFieldLabel>종료 km</HqFieldLabel>
+              <HqInput
+                value={editEndKm}
+                onChange={(e) => setEditEndKm(e.target.value)}
+                placeholder="18,809"
+              />
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <HqFieldLabel>특이사항</HqFieldLabel>
+              <HqTextarea
+                rows={2}
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                placeholder="특이사항을 입력하세요"
+              />
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-2">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
@@ -139,8 +335,16 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
             </div>
             <div className="flex items-center gap-2">
               <span className="w-12 shrink-0 text-[12px] font-medium text-[#73839D]">제출일</span>
-              <span className="font-medium text-[#4D607C] tabular-nums">{log.submittedAt}</span>
+              <span className="font-medium text-[#4D607C] tabular-nums">{log.submittedAt || '임시저장 (미제출)'}</span>
             </div>
+            {(log.clockIn || log.clockOut) && (
+              <div className="flex items-center gap-2">
+                <span className="w-12 shrink-0 text-[12px] font-medium text-[#73839D]">출퇴근</span>
+                <span className="font-medium text-[#4D607C] tabular-nums">
+                  {log.clockIn || '-'} ~ {log.clockOut || '-'}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -168,6 +372,7 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
             </div>
           </div>
         </div>
+        )}
       </HqCard>
 
       {/* 2. 운행 경로 */}
@@ -300,6 +505,67 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
         </div>
       </HqCard>
 
+      {/* 4-B. VIP Excel 보고서 연동 관리 (VIP 전용) */}
+      {showVipExcelControls && onSyncVipExcel && (
+        <HqCard className="space-y-3 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <HqSectionTitle>
+              <FileSpreadsheet className="size-4 text-[#1E60F3]" />
+              VIP Excel 보고서 연동
+            </HqSectionTitle>
+            {log.vipExcelSync?.status === 'synced' || log.vipExcelSync?.status === 'duplicate' ? (
+              <HqBadge tone="selected">
+                <CheckCircle2 className="size-3" />
+                {log.vipExcelSync.status === 'duplicate' ? 'Excel 중복 접수됨' : 'Excel 접수 완료'}
+              </HqBadge>
+            ) : log.vipExcelSync?.status === 'skipped' || log.vipExcelSync?.status === 'error' ? (
+              <HqBadge tone="warning">
+                <AlertTriangle className="size-3" />
+                확인 필요
+              </HqBadge>
+            ) : (
+              <HqBadge tone="neutral">미연동</HqBadge>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {REPORT_SERVICE_TYPES.map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => setVipServiceType(type)}
+                  className={`rounded-lg px-2.5 py-1.5 text-[12px] font-semibold transition-colors cursor-pointer ${
+                    vipServiceType === type
+                      ? 'bg-[#EEF4FF] text-[#1E60F3] ring-1 ring-[#1E60F3]/30'
+                      : 'bg-[#F7F9FC] text-[#60728B] hover:bg-slate-100'
+                  }`}
+                >
+                  {type}
+                </button>
+              ))}
+            </div>
+            <HqButton
+              variant="secondary"
+              size="sm"
+              loading={isSyncingExcel}
+              onClick={handleSyncVipExcel}
+            >
+              <FileSpreadsheet className="size-3.5" />
+              {log.vipExcelSync?.status === 'synced' || log.vipExcelSync?.status === 'duplicate'
+                ? 'Excel 재전송'
+                : 'Excel 보고서 반영'}
+            </HqButton>
+          </div>
+
+          {log.vipExcelSync?.message && (
+            <p className="rounded-[12px] bg-[#FAFBFD] px-3 py-2 text-[12px] text-[#60728B] whitespace-pre-line">
+              {log.vipExcelSync.message}
+            </p>
+          )}
+        </HqCard>
+      )}
+
       {/* 5. 검토 액션 (승인 / 보완 요청 / 반려) */}
       <div className="grid grid-cols-3 gap-2">
         <HqButton
@@ -403,6 +669,32 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
     </HqModal>
   );
 
+  const deleteConfirmModal = (
+    <HqModal
+      isOpen={showDeleteConfirm}
+      onClose={() => {
+        if (!isDeleting) setShowDeleteConfirm(false);
+      }}
+      title="운행일지 삭제"
+      subtitle={`${log.driverName} 기사의 ${log.drivingDate} 운행일지를 삭제하시겠습니까?`}
+      className="max-w-md"
+      footer={
+        <>
+          <HqButton variant="subtle" disabled={isDeleting} onClick={() => setShowDeleteConfirm(false)}>
+            취소
+          </HqButton>
+          <HqButton variant="danger" loading={isDeleting} onClick={handleConfirmDelete}>
+            {isDeleting ? '삭제 중…' : '삭제'}
+          </HqButton>
+        </>
+      }
+    >
+      <p className="text-[13px] leading-relaxed text-[#60728B]">
+        삭제된 운행일지는 운행일지 관리 목록에서 즉시 제거되며 복구할 수 없습니다.
+      </p>
+    </HqModal>
+  );
+
   if (isModal) {
     return (
       <>
@@ -422,14 +714,32 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
           headerActions={statusBadge}
           className="max-w-2xl"
           footer={
-            <HqButton variant="subtle" onClick={handleCloseModal}>
-              닫기
-            </HqButton>
+            <div className="flex w-full items-center justify-between gap-2">
+              {onDeleteLog ? (
+                <HqButton
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    haptics.lightTap();
+                    setShowDeleteConfirm(true);
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                  삭제
+                </HqButton>
+              ) : (
+                <span />
+              )}
+              <HqButton variant="subtle" onClick={handleCloseModal}>
+                닫기
+              </HqButton>
+            </div>
           }
         >
           {body}
         </HqModal>
         {actionModal}
+        {deleteConfirmModal}
       </>
     );
   }
@@ -457,6 +767,7 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
         {body}
       </HqCard>
       {actionModal}
+      {deleteConfirmModal}
     </>
   );
 };

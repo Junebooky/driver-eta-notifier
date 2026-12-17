@@ -11,6 +11,9 @@ import {
   getHqDrivingLogsSnapshot,
   getHqDrivingLogsServerSnapshot,
   updateHqDrivingLogStatusDb,
+  updateHqDrivingLogDb,
+  syncHqDrivingLogVipExcelDb,
+  deleteHqDrivingLogDb,
   fetchHqDrivingLogsFromDb,
   exportDrivingLogsToCsv,
 } from '@/utils/drivingLogHqStorage';
@@ -186,6 +189,45 @@ export const HqDrivingLogsView: React.FC<HqDrivingLogsViewProps> = ({
     showToast(`${target?.driverName || '해당'} 기사의 운행일지가 반려 처리되었습니다.`);
   };
 
+  const handleUpdateLog = async (logId: string, patch: Partial<HqDrivingLog>): Promise<boolean> => {
+    const res = await updateHqDrivingLogDb(logId, patch);
+    if (!res.ok) {
+      showToast(res.error || '운행일지 수정에 실패했습니다.');
+      return false;
+    }
+    showToast('운행일지 내용이 수정되었습니다.');
+    return true;
+  };
+
+  const handleSyncVipExcel = async (logId: string, serviceType?: string): Promise<boolean> => {
+    const res = await syncHqDrivingLogVipExcelDb(logId, serviceType);
+    if (!res.ok) {
+      showToast(res.error || 'VIP Excel 보고서 연동에 실패했습니다.');
+      return false;
+    }
+    const status = res.vipExcelSync?.status;
+    if (status === 'synced') {
+      showToast('VIP Excel 보고서에 정상 접수되었습니다.');
+    } else if (status === 'duplicate') {
+      showToast('이미 동일한 내용이 VIP Excel 보고서에 접수되어 있습니다.');
+    } else {
+      showToast(res.vipExcelSync?.message || 'Excel 보고서 연동 결과를 확인해 주세요.');
+    }
+    return true;
+  };
+
+  const handleDeleteLog = async (logId: string): Promise<boolean> => {
+    const res = await deleteHqDrivingLogDb(logId);
+    if (!res.ok) {
+      showToast(res.error || '운행일지 삭제에 실패했습니다.');
+      return false;
+    }
+    setSelectedLogId(null);
+    setIsDetailModalOpen(false);
+    showToast('운행일지가 삭제되었습니다.');
+    return true;
+  };
+
   const handleExportExcel = () => {
     exportDrivingLogsToCsv(filteredLogs);
     showToast(`총 ${filteredLogs.length}건의 운행일지 데이터가 엑셀로 다운로드되었습니다.`);
@@ -308,6 +350,9 @@ export const HqDrivingLogsView: React.FC<HqDrivingLogsViewProps> = ({
           onApprove={handleApprove}
           onRequestRevision={handleRequestRevision}
           onReject={handleReject}
+          onUpdateLog={handleUpdateLog}
+          onSyncVipExcel={handleSyncVipExcel}
+          onDeleteLog={handleDeleteLog}
           onClose={() => setIsDetailModalOpen(false)}
           isModal
         />

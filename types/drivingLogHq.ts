@@ -70,5 +70,14 @@ export interface HqDrivingLog {
   organizationId?: string;
   driverId?: string;
   vehicleId?: string;
+  // VIP Limousine Korea Excel report linkage (stored in driving_logs.meta)
+  serviceType?: string;
+  vipExcelSync?: {
+    status: 'not_applicable' | 'draft' | 'synced' | 'duplicate' | 'skipped' | 'error';
+    submissionId?: string;
+    message?: string;
+    syncedAt?: string;
+    serviceType?: string;
+  };
 }
 
