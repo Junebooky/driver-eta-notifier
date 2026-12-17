@@ -50,6 +50,7 @@ export interface HqDrivingLog {
   status: HqDrivingLogStatus;
   stops: HqDrivingLogStop[];
   notes: string;
+  reviewNotes?: string;
   reviewHistory: HqDrivingLogReviewAudit[];
   isDriverSubmitted?: boolean;
   // Customer Service Billing Times (vs Legal Duty ClockIn/ClockOut)

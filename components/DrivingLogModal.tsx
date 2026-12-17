@@ -49,6 +49,13 @@ import { HqDrivingLog } from '@/types/drivingLogHq';
 import { findVipVehicle } from '@/utils/vehicleData';
 import { REPORT_SERVICE_TYPES, type ReportServiceType } from '@/utils/reportServiceTypes';
 import { useTenantPresentation } from '@/components/taas/TenantPresentation';
+import {
+  buildQuickStageStop,
+  extractLatestReviewReason,
+  formatCurrentKstHHmm,
+  normalizePlateKey,
+  type QuickDrivingStage,
+} from '@/utils/driverConvenience';
 
 function resolveDriverAvatarFallback(name?: string | null): string {
   const n = (name || '').trim();
@@ -69,6 +76,8 @@ interface DrivingLogModalProps {
   onUpdateProfile?: (patch: Partial<DriverProfile>) => void;
   onOpenLocationSearch?: () => void;
   selectedLocationFromMap?: { name: string; address?: string } | null;
+  currentLocationName?: string;
+  currentDestinationName?: string;
 }
 
 const DrivingLogModalContent: React.FC<{
@@ -80,7 +89,20 @@ const DrivingLogModalContent: React.FC<{
   onUpdateProfile?: (patch: Partial<DriverProfile>) => void;
   onOpenLocationSearch?: () => void;
   selectedLocationFromMap?: { name: string; address?: string } | null;
-}> = ({ presentation, onClose, driverProfile, bookingId, onOpenProfileModal, onUpdateProfile, onOpenLocationSearch, selectedLocationFromMap }) => {
+  currentLocationName?: string;
+  currentDestinationName?: string;
+}> = ({
+  presentation,
+  onClose,
+  driverProfile,
+  bookingId,
+  onOpenProfileModal,
+  onUpdateProfile,
+  onOpenLocationSearch,
+  selectedLocationFromMap,
+  currentLocationName,
+  currentDestinationName,
+}) => {
   const brand = useTenantPresentation();
   const showVipReportServiceType = !brand || Boolean(brand.legacyReportExcel);
   const scrollContainerRef = useRef<HTMLElement>(null);
@@ -91,6 +113,13 @@ const DrivingLogModalContent: React.FC<{
   );
   const [vipServiceType, setVipServiceType] = useState<ReportServiceType>('의전');
   const [lastVipExcelSync, setLastVipExcelSync] = useState<VipExcelSyncResult | null>(null);
+  const [hqReviewReason, setHqReviewReason] = useState<string>('');
+  const [lastVehicleOdometer, setLastVehicleOdometer] = useState<{
+    vehiclePlate: string;
+    endKm: number;
+    drivingDate: string;
+    shortDate: string;
+  } | null>(null);
 
   const [fetchedAvatarUrl, setFetchedAvatarUrl] = useState<string | null>(driverProfile.avatarUrl || null);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
@@ -396,8 +425,19 @@ const DrivingLogModalContent: React.FC<{
             distanceKm: mergedStartKm && mergedEndKm ? computedDist.formatted : (row.distanceKm || previous.distanceKm),
             notes: previous.notes || row.notes || '',
             stops: finalStops,
-            status: row.status === 'draft' ? 'draft' : 'submitted',
+            status:
+              row.status === 'draft' || row.status === '보완 필요' || row.status === '반려'
+                ? 'draft'
+                : 'submitted',
           };
+          setHqReviewReason(
+            row.status === '보완 필요' || row.status === '반려'
+              ? extractLatestReviewReason({ reviewNotes: row.reviewNotes, reviewHistory: row.reviewHistory })
+              : ''
+          );
+          if (row.serviceType && (REPORT_SERVICE_TYPES as readonly string[]).includes(row.serviceType)) {
+            setVipServiceType(row.serviceType as ReportServiceType);
+          }
           const hydrated = withCurrentProfilePassenger(next, driverProfile.passengerName);
           if (!hydrated.isDemoFixture) {
             isInternalSaveRef.current = true;
@@ -722,6 +762,70 @@ const DrivingLogModalContent: React.FC<{
 
   const displayDriverName = (driverProfile.driverName || logData.driverName || '담당 기사').trim();
   const effectiveCarNumber = (driverProfile.carNumber || logData.carNumber || '').trim();
+  const effectivePlateKey = normalizePlateKey(effectiveCarNumber);
+
+  // Vehicle-scoped last odometer lookup: strictly matches THAT exact vehicle plate
+  // so drivers who change vehicles daily never inherit another vehicle's mileage.
+  useEffect(() => {
+    if (!effectivePlateKey || logData.isDemoFixture) {
+      setLastVehicleOdometer(null);
+      return;
+    }
+    const abort = new AbortController();
+    fetch(
+      `/api/driving-logs?lastOdometerForPlate=${encodeURIComponent(effectiveCarNumber)}&excludeDate=${encodeURIComponent(logData.rawDate)}`,
+      { cache: 'no-store', credentials: 'include', signal: abort.signal }
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.ok && data.lastOdometer?.endKm > 0) {
+          setLastVehicleOdometer(data.lastOdometer);
+        } else {
+          setLastVehicleOdometer(null);
+        }
+      })
+      .catch(() => {});
+    return () => abort.abort();
+  }, [effectivePlateKey, effectiveCarNumber, logData.rawDate, logData.isDemoFixture]);
+
+  const handleQuickDrivingStage = (stage: QuickDrivingStage) => {
+    haptics.selection();
+    const nowTime = formatCurrentKstHHmm();
+    if (stage === 'clock_in') {
+      handleTimeChange('clockIn', nowTime);
+      showToast(`출근 시각(${nowTime})이 기록되었습니다.`);
+      return;
+    }
+    if (stage === 'clock_out') {
+      handleTimeChange('clockOut', nowTime);
+      showToast(`퇴근 시각(${nowTime})이 기록되었습니다.`);
+      return;
+    }
+    const newStop = buildQuickStageStop(stage, {
+      currentLocationName,
+      currentDestinationName,
+    });
+    persistDraftState((prev) => ({
+      ...prev,
+      stops: sortRouteStopsChronologically([...prev.stops, newStop]),
+    }));
+    showToast(`${newStop.time} ${newStop.place} (${newStop.memo}) 기록됨`);
+  };
+
+  const handleApplyVehicleLastOdometer = () => {
+    if (!lastVehicleOdometer) return;
+    haptics.selection();
+    const formattedStart = formatOdometer(String(lastVehicleOdometer.endKm));
+    persistDraftState((prev) => {
+      const distance = calculateDrivingDistance(formattedStart, prev.endKm);
+      return {
+        ...prev,
+        startKm: formattedStart,
+        distanceKm: prev.endKm ? distance.formatted : prev.distanceKm,
+      };
+    });
+    showToast(`${lastVehicleOdometer.vehiclePlate} 직전 종료 ${formattedStart} km를 출발 km에 적용했습니다.`);
+  };
   const matchedDbVehicle = findVipVehicle(effectiveCarNumber);
   const hasDbMatchedCarNumber = Boolean(matchedDbVehicle);
   const resolvedVehicleModel =
@@ -782,6 +886,28 @@ const DrivingLogModalContent: React.FC<{
           ref={scrollContainerRef}
           className="flex-1 overflow-y-auto px-4 py-4 space-y-4 w-full pb-4"
         >
+
+          {/* HQ Revision / Rejection Notice Banner */}
+          {(logData.hqStatus === '보완 필요' || logData.hqStatus === '반려') && (
+            <div className="bg-rose-50/90 border border-rose-200/80 rounded-2xl px-4 py-3 space-y-1 shadow-[0_3px_12px_rgba(225,29,72,0.06)]">
+              <div className="flex items-center gap-1.5 text-rose-700 text-xs font-extrabold">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>
+                  {logData.hqStatus === '보완 필요'
+                    ? '본사에서 운행일지 보완을 요청했습니다'
+                    : '본사에서 운행일지가 반려되었습니다'}
+                </span>
+              </div>
+              {hqReviewReason && (
+                <p className="text-xs text-rose-800 font-medium leading-relaxed pl-5.5">
+                  사유: {hqReviewReason}
+                </p>
+              )}
+              <p className="text-[11px] text-rose-600/90 pl-5.5">
+                내용을 수정하신 뒤 아래 버튼으로 다시 제출해 주세요.
+              </p>
+            </div>
+          )}
 
           {/* Notice Banner for Demo Fixture or Empty Report */}
           {logData.isDemoFixture && (
@@ -1030,6 +1156,37 @@ const DrivingLogModalContent: React.FC<{
                 </div>
               </button>
             </div>
+
+            {/* 원탭 운행 단계 기록 (출근 · 대기 도착 · 승차 · 하차 · 퇴근) */}
+            <div className="pt-1 space-y-1.5">
+              <div className="flex items-center justify-between px-0.5">
+                <span className="text-[11px] font-semibold text-slate-400">원탭 단계 기록 (현재 시각 자동 반영)</span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {(
+                  [
+                    { id: 'clock_in', label: '출근', done: Boolean(logData.clockIn) },
+                    { id: 'waiting', label: '대기', done: logData.stops.some((s) => s.memo === '대기 도착') },
+                    { id: 'pickup', label: '승차', done: logData.stops.some((s) => s.memo === '고객 승차') },
+                    { id: 'dropoff', label: '하차', done: logData.stops.some((s) => s.memo === '고객 하차') },
+                    { id: 'clock_out', label: '퇴근', done: Boolean(logData.clockOut) },
+                  ] as const
+                ).map((step) => (
+                  <button
+                    key={step.id}
+                    type="button"
+                    onClick={() => handleQuickDrivingStage(step.id)}
+                    className={`h-9 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 cursor-pointer border ${
+                      step.done
+                        ? 'bg-[#EEF4FF] border-blue-200/90 text-[#1E60F3]'
+                        : 'bg-white border-slate-100/90 text-slate-700 hover:border-blue-200 hover:bg-[#FBFDFF] shadow-[0_2px_8px_rgba(15,23,42,0.04)]'
+                    }`}
+                  >
+                    {step.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </section>
 
           {/* 4. 주행거리 일체형 입력 컨테이너 */}
@@ -1048,6 +1205,27 @@ const DrivingLogModalContent: React.FC<{
               persistDraftState(previous => ({ ...previous, ...value, startKm: formatOdometer(value.startKm), endKm: formatOdometer(value.endKm), distanceKm: distance.formatted, odoSource: 'inspection_verified', isOdoManualOverride: false }));
               showToast('서버 인수·반납 계기판 값을 적용했습니다.');
             }} />
+
+            {/* 차량 기준 직전 종료 km 안전 제안 (같은 차량번호일 때만 + 출발 km 미입력 시 1탭 적용) */}
+            {lastVehicleOdometer && !logData.startKm && (
+              <div className="rounded-2xl bg-[#F3F6FB] border border-blue-100/80 px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <span className="text-[11px] font-semibold text-slate-500 block truncate">
+                    {lastVehicleOdometer.vehiclePlate} 직전 종료 ({lastVehicleOdometer.shortDate})
+                  </span>
+                  <span className="text-xs sm:text-sm font-black text-slate-900 tabular-nums">
+                    {lastVehicleOdometer.endKm.toLocaleString()} km
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleApplyVehicleLastOdometer}
+                  className="shrink-0 px-3 py-1.5 rounded-xl bg-white border border-blue-200 text-[#1E60F3] text-xs font-extrabold hover:bg-blue-50 active:scale-95 transition-all shadow-2xs cursor-pointer"
+                >
+                  출발 km 적용
+                </button>
+              </div>
+            )}
 
             {/* 일체형 출발/복귀 계기판 입력 컨테이너 (클린 화이트 볼륨감) */}
             <button
@@ -1380,7 +1558,11 @@ const DrivingLogModalContent: React.FC<{
               disabled={isSubmittingLog}
               className="flex-1 h-12 sm:h-13 bg-[#1E60F3] text-white text-sm font-extrabold rounded-2xl shadow-[0_6px_18px_rgba(30,96,243,0.30)] hover:bg-[#1650D6] active:scale-98 transition-all cursor-pointer disabled:opacity-60"
             >
-              {isSubmittingLog ? '제출 중...' : '운행일지 제출하기'}
+              {isSubmittingLog
+                ? '제출 중...'
+                : logData.hqStatus === '보완 필요' || logData.hqStatus === '반려'
+                  ? '수정 후 재제출하기'
+                  : '운행일지 제출하기'}
             </button>
           </div>
         </div>
@@ -1786,6 +1968,8 @@ export const DrivingLogModal: React.FC<DrivingLogModalProps> = ({
   onUpdateProfile,
   onOpenLocationSearch,
   selectedLocationFromMap,
+  currentLocationName,
+  currentDestinationName,
 }) => {
   // Lock body scroll when modal is open
   useEffect(() => {
@@ -1810,6 +1994,8 @@ export const DrivingLogModal: React.FC<DrivingLogModalProps> = ({
       onUpdateProfile={onUpdateProfile}
       onOpenLocationSearch={onOpenLocationSearch}
       selectedLocationFromMap={selectedLocationFromMap}
+      currentLocationName={currentLocationName}
+      currentDestinationName={currentDestinationName}
     />
   );
 };

@@ -14,6 +14,7 @@ import {
   formatDrivingLogForVipExcelReport,
   resolveVipReportServiceType,
 } from '@/utils/drivingLogToVipExcelReport';
+import { normalizePlateKey } from '@/utils/driverConvenience';
 
 export const dynamic = 'force-dynamic';
 
@@ -74,6 +75,7 @@ export function mapDbRowToDrivingLog(row: any, index: number = 1): HqDrivingLog 
     status: (row.status as HqDrivingLogStatus) || '검토 대기',
     stops: Array.isArray(row.stops) ? row.stops : [],
     notes: row.notes || '',
+    reviewNotes: typeof row.review_notes === 'string' && row.review_notes.trim() ? row.review_notes.trim() : undefined,
     reviewHistory: Array.isArray(row.review_history) ? row.review_history : [],
     isDriverSubmitted: Boolean(row.submitted_at),
     bookingId: row.booking_id,
@@ -233,6 +235,51 @@ export async function GET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
+    const lastOdometerForPlate = searchParams.get('lastOdometerForPlate');
+    if (lastOdometerForPlate !== null) {
+      const targetKey = normalizePlateKey(lastOdometerForPlate);
+      if (!targetKey) {
+        return NextResponse.json({ ok: true, lastOdometer: null });
+      }
+      const excludeDate = searchParams.get('excludeDate')?.trim() || '';
+      const { data: recentRows, error: odoErr } = await supabaseAdmin
+        .from('driving_logs')
+        .select('vehicle_plate, end_km, driving_date, updated_at')
+        .eq('organization_id', auth.session.org)
+        .gt('end_km', 0)
+        .order('driving_date', { ascending: false })
+        .order('updated_at', { ascending: false })
+        .limit(80);
+
+      if (odoErr) {
+        return NextResponse.json({ ok: true, lastOdometer: null });
+      }
+
+      const matched = (recentRows || []).find((r: any) => {
+        if (normalizePlateKey(r.vehicle_plate) !== targetKey) return false;
+        if (excludeDate && r.driving_date === excludeDate) return false;
+        return formatOdoNum(r.end_km) > 0;
+      });
+
+      if (!matched) {
+        return NextResponse.json({ ok: true, lastOdometer: null });
+      }
+
+      const rawDate = String(matched.driving_date || '');
+      const dp = rawDate.split('-');
+      const shortDate = dp.length === 3 ? `${Number(dp[1])}/${Number(dp[2])}` : rawDate;
+
+      return NextResponse.json({
+        ok: true,
+        lastOdometer: {
+          vehiclePlate: matched.vehicle_plate || lastOdometerForPlate,
+          endKm: formatOdoNum(matched.end_km),
+          drivingDate: rawDate,
+          shortDate,
+        },
+      });
+    }
+
     const bookingId = searchParams.get('bookingId');
     const requestedDriverId = searchParams.get('driverId');
     const date = searchParams.get('date');

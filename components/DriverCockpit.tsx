@@ -25,6 +25,9 @@ import { DrivingLogModal } from '@/components/DrivingLogModal';
 import { ExpenseModal } from '@/components/ExpenseModal';
 import { FieldTipModal } from '@/components/FieldTipModal';
 import { DriverFieldKnowledgeModal } from '@/components/knowledge/DriverFieldKnowledgeModal';
+import { useSharedFieldKnowledge } from '@/hooks/useSharedFieldKnowledge';
+import { matchFieldKnowledgeForPlace } from '@/utils/driverConvenience';
+import { BookOpen, ChevronRight } from 'lucide-react';
 import { getFieldTipsCount } from '@/utils/fieldTipData';
 import { ScheduleTab } from '@/components/ScheduleTab';
 import { DriverBottomNav, type DriverTab } from '@/components/DriverBottomNav';
@@ -133,6 +136,8 @@ export default function DriverCockpit() {
 
   // Field Knowledge (현장 지식) Read-Only Driver Modal State
   const [isFieldKnowledgeOpen, setIsFieldKnowledgeOpen] = useState(false);
+  const [fieldKnowledgeInitialPlace, setFieldKnowledgeInitialPlace] = useState<string | undefined>(undefined);
+  const { items: sharedFieldKnowledge } = useSharedFieldKnowledge(true);
 
   // Scroll-direction hide/show state for top Header & bottom DriverBottomNav
   const [isBarsHidden, setIsBarsHidden] = useState(false);
@@ -1640,6 +1645,12 @@ export default function DriverCockpit() {
       : (waypoints && waypoints.length > 0 ? waypoints : []);
   }, [isAdminRoute, adminWaypoints, waypoints]);
 
+  // Match destination to HQ Field Knowledge for automatic contextual tip card
+  const matchedDestinationKnowledge = useMemo(
+    () => matchFieldKnowledgeForPlace(sharedFieldKnowledge, destination?.name || destination?.shortName, destination?.address),
+    [sharedFieldKnowledge, destination?.name, destination?.shortName, destination?.address]
+  );
+
   // Real-time dynamic report text generated from current state
   const reportPreviewText = useMemo(() => {
     return generateReportText({
@@ -1734,6 +1745,39 @@ export default function DriverCockpit() {
               isLocatingGps={isLocating}
             />
 
+            {/* 1-B. 목적지 연동 현장 지식 자동 요약 카드 (매칭되는 현장 지식이 있을 때만 노출) */}
+            {matchedDestinationKnowledge && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.selection();
+                  setFieldKnowledgeInitialPlace(matchedDestinationKnowledge.item.title);
+                  setIsFieldKnowledgeOpen(true);
+                }}
+                className="w-full text-left bg-white hover:bg-[#FBFDFF] border border-slate-100/90 hover:border-blue-200 rounded-2xl px-3.5 py-3 shadow-[0_3px_14px_rgba(15,23,42,0.05)] flex items-center justify-between gap-3 active:scale-[0.99] transition-all cursor-pointer group"
+              >
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#1E60F3] flex items-center justify-center shrink-0">
+                    <BookOpen className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[#1E60F3] bg-[#EEF4FF] px-1.5 py-0.5 rounded-md shrink-0">
+                        현장 지식
+                      </span>
+                      <span className="text-xs font-extrabold text-slate-900 truncate">
+                        {matchedDestinationKnowledge.item.title}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 font-medium truncate mt-0.5">
+                      {matchedDestinationKnowledge.summaryLine}
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#1E60F3] shrink-0 transition-colors" />
+              </button>
+            )}
+
             {/* 2. Standalone 7-Button Quick Action Bar (4 Top / 3 Centered) */}
             <QuickActionBar
               isVipEnabled={isVipAssigned}
@@ -1745,7 +1789,10 @@ export default function DriverCockpit() {
               onOpenGasModal={() => setIsGasModalOpen(true)}
               onOpenFlightModal={() => setIsFlightModalOpen(true)}
               onOpenRoadviewModal={() => setIsRoadviewModalOpen(true)}
-              onOpenFieldKnowledgeModal={() => setIsFieldKnowledgeOpen(true)}
+              onOpenFieldKnowledgeModal={() => {
+                setFieldKnowledgeInitialPlace(undefined);
+                setIsFieldKnowledgeOpen(true);
+              }}
             />
 
             {/* 3. Route Estimation & ETA Status (Strictly Real-time TMAP) */}
@@ -1867,7 +1914,9 @@ export default function DriverCockpit() {
             onOpenProfileModal={() => setIsProfileModalOpen(true)}
             onUpdateProfile={updateProfile}
             onOpenLocationSearch={() => { setIsSelectingForSchedule(true); setIsLocationSearchOpen(true); }}
-            selectedLocationFromMap={selectedLocationForSchedule} />
+            selectedLocationFromMap={selectedLocationForSchedule}
+            currentLocationName={origin?.shortName || origin?.name}
+            currentDestinationName={destination?.shortName || destination?.name} />
         </div>}
         <DriverBottomNav activeTab={activeTab} onSelect={selectDriverTab} isHidden={isBarsHidden} />
       </div>
@@ -2078,7 +2127,11 @@ export default function DriverCockpit() {
       {/* Field Knowledge (현장 지식) Read-Only Driver Modal */}
       <DriverFieldKnowledgeModal
         isOpen={isFieldKnowledgeOpen}
-        onClose={() => setIsFieldKnowledgeOpen(false)}
+        onClose={() => {
+          setIsFieldKnowledgeOpen(false);
+          setFieldKnowledgeInitialPlace(undefined);
+        }}
+        initialPlaceName={fieldKnowledgeInitialPlace}
       />
 
       {/* Schedule Card Navigation Driving Log Confirmation Modal */}
