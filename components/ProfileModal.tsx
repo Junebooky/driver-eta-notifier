@@ -2,10 +2,11 @@
 
 import React, { useState, useEffect } from 'react';
 import { DriverProfile, NaviProvider } from '@/types';
-import { X, User, Car, Users, Navigation, Check, Phone, ChevronDown } from 'lucide-react';
+import { X, User, Car, Users, Navigation, Check, Phone, ChevronDown, LogOut } from 'lucide-react';
 import { haptics } from '@/utils/haptics';
 import { ENABLE_DEV_FLEET_SWITCHER, FleetPresetDriver } from '@/utils/constants';
 import { getStoredVehicleProfile } from '@/hooks/useDriverProfile';
+import { logoutClientSession } from '@/utils/cockpitClientAuth';
 
 interface ProfileModalProps {
   isOpen: boolean;
@@ -936,6 +937,24 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               )}
             </button>
           </div>
+
+          {!isOnboarding && (
+            <div className="pt-2 border-t border-slate-100 flex justify-end">
+              <button
+                type="button"
+                onClick={async () => {
+                  haptics.lightTap();
+                  const confirmed = await logoutClientSession();
+                  if (!confirmed) window.alert('서버 로그아웃을 확인하지 못했습니다. 계정 관리자에게 세션 종료를 요청해 주세요.');
+                  window.location.assign('/login');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#A34E45] bg-[#FFF4F2] hover:bg-[#FFE9E5] transition-colors cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>로그아웃</span>
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </div>

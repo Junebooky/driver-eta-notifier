@@ -4,7 +4,13 @@ import { useState } from 'react';
 import { canAccessPortal, loginDestination, type LoginPortal } from '@/utils/loginPortal';
 import { purgeLocalCaches } from '@/utils/cockpitClientAuth';
 
-export function LoginForm({ initialPortal = 'driver' }: { initialPortal?: LoginPortal }) {
+export function LoginForm({
+  initialPortal = 'driver',
+  allowDevQuickLogin = false,
+}: {
+  initialPortal?: LoginPortal;
+  allowDevQuickLogin?: boolean;
+}) {
   const brand = useTenantPresentation();
   const [role, setRole] = useState<LoginPortal>(
     initialPortal === 'hq' || initialPortal === 'representative' ? 'hq' : 'driver'
@@ -18,41 +24,20 @@ export function LoginForm({ initialPortal = 'driver' }: { initialPortal?: LoginP
   const isHq = role === 'hq' || role === 'representative';
 
   async function handleQuickLogin(target: 'driver' | 'admin') {
-    if (loading || brand) return;
+    if (loading || brand || !allowDevQuickLogin) return;
     setLoading(true);
     setError('');
     const targetPortal: LoginPortal = target === 'driver' ? 'driver' : 'hq';
     setRole(targetPortal);
-    const targetEmail = target === 'driver' ? 'driver.qa@viplimousine.kr' : 'admin.qa@viplimousine.kr';
-    const targetSecret = '123456789';
-    setEmail(targetEmail);
-    setSecret(targetSecret);
 
     try {
-      let res = await fetch('/api/auth/session', {
+      const res = await fetch('/api/auth/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: targetEmail, password: targetSecret, portal: targetPortal }),
+        body: JSON.stringify({ action: 'dev_switch', target }),
       });
-      let data = await res.json();
-
-      // If password sign-in is unavailable (e.g. offline dev), attempt dev_switch fallback
-      if (!res.ok && (data?.error || !data?.ok)) {
-        const devRes = await fetch('/api/auth/session', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'dev_switch', target }),
-        });
-        if (devRes.ok) {
-          const devData = await devRes.json();
-          if (devData.ok) {
-            res = devRes;
-            data = devData;
-          }
-        }
-      }
-
-      if (!res.ok || !data.ok) throw new Error(data.error || '로그인에 실패했습니다.');
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || '개발용 빠른 로그인을 사용할 수 없습니다.');
       purgeLocalCaches();
       if (!canAccessPortal(data.session || {}, targetPortal)) {
         throw new Error('선택한 로그인 권한을 확인해 주세요.');
@@ -99,36 +84,34 @@ export function LoginForm({ initialPortal = 'driver' }: { initialPortal?: LoginP
       <p className="mb-3 text-xs font-bold tracking-widest text-[#1E60F3]">{brand?.displayName ?? 'VIP LIMOUSINE KOREA'}</p>
 
       {brand && <img src={brand.iconUrl} alt={brand.displayName} className="mb-5 size-14 rounded-[14px] object-contain" />}
-      {!brand && <>
-      {/* 1. 빠른 원클릭 접속 (개발 및 테스트용) */}
-      <div className="mb-6 rounded-2xl border border-blue-100 bg-blue-50/70 p-4">
-        <div className="mb-2.5 flex items-center justify-between">
-          <span className="text-xs font-bold text-[#1E60F3]">⚡ 빠른 선택 로그인 (개발·테스트)</span>
-          <span className="text-[11px] font-medium text-slate-500">원클릭 즉시 접속</span>
+      {!brand && allowDevQuickLogin && (
+        <div className="mb-6 rounded-2xl border border-blue-100 bg-blue-50/70 p-4">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="text-xs font-bold text-[#1E60F3]">⚡ 빠른 선택 로그인 (로컬 개발 전용)</span>
+            <span className="text-[11px] font-medium text-slate-500">DEV_AUTH_ENABLED</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => handleQuickLogin('driver')}
+              disabled={loading}
+              className="flex items-center justify-center gap-1.5 rounded-xl bg-white py-3 text-xs font-bold text-slate-800 shadow-sm border border-slate-200 hover:border-blue-400 hover:text-[#1E60F3] active:scale-95 transition disabled:opacity-50 cursor-pointer"
+            >
+              <span>기사 바로 로그인</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickLogin('admin')}
+              disabled={loading}
+              className="flex items-center justify-center gap-1.5 rounded-xl bg-white py-3 text-xs font-bold text-slate-800 shadow-sm border border-slate-200 hover:border-blue-400 hover:text-[#1E60F3] active:scale-95 transition disabled:opacity-50 cursor-pointer"
+            >
+              <span>관리자 바로 로그인</span>
+            </button>
+          </div>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => handleQuickLogin('driver')}
-            disabled={loading}
-            className="flex items-center justify-center gap-1.5 rounded-xl bg-white py-3 text-xs font-bold text-slate-800 shadow-sm border border-slate-200 hover:border-blue-400 hover:text-[#1E60F3] active:scale-95 transition disabled:opacity-50 cursor-pointer"
-          >
-            <span>🚗</span>
-            <span>기사 바로 로그인</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleQuickLogin('admin')}
-            disabled={loading}
-            className="flex items-center justify-center gap-1.5 rounded-xl bg-white py-3 text-xs font-bold text-slate-800 shadow-sm border border-slate-200 hover:border-blue-400 hover:text-[#1E60F3] active:scale-95 transition disabled:opacity-50 cursor-pointer"
-          >
-            <span>🏢</span>
-            <span>관리자 바로 로그인</span>
-          </button>
-        </div>
-      </div>
+      )}
 
-      {/* 2. 기사 / 관리자 2분할 역할 선택 탭 */}
+      {!brand && (
       <div className="mb-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1">
         <button
           type="button"
@@ -157,8 +140,7 @@ export function LoginForm({ initialPortal = 'driver' }: { initialPortal?: LoginP
           본사 관리자 로그인
         </button>
       </div>
-
-      </>}
+      )}
       <h1 className="mb-2 text-2xl font-bold tracking-tight">
         {brand ? brand.appName : isHq ? '본사 관리자 로그인' : 'Driver Cockpit'}
       </h1>

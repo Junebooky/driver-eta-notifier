@@ -1,6 +1,6 @@
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { DOMParser } from '@xmldom/xmldom';
-import { normalizedPlate, validateKakaoExcelDraft, type KakaoExcelDraft } from '@/utils/kakaoExcelImport';
+import { normalizedPlate, splitReportPlateTokens, validateKakaoExcelDraft, type KakaoExcelDraft } from '@/utils/kakaoExcelImport';
 import {reportRowCellStyles,widenReportColumns,reportRowHeight,routeColumnWidth} from '@/utils/reportExcelCellFormatting';
 import {findWorkbookMonthSheetName} from '@/utils/reportWorkbookMonth';
 
@@ -68,10 +68,13 @@ function document(source: string) {
 function serial(date: string, date1904: boolean) {
   return Math.floor((Date.parse(date+'T00:00:00Z') - Date.UTC(date1904 ? 1904 : 1899, date1904 ? 0 : 11, date1904 ? 1 : 30))/86400000);
 }
-function plateParts(v: unknown) { return String(v ?? '').split(/[\/,]/).map(normalizedPlate); }
+function plateParts(v: unknown) { return String(v ?? '').split(/[\/,]/).map(normalizedPlate).filter(Boolean); }
 function samePlate(value: unknown, plate: string) {
-  const full = normalizedPlate(plate), last4 = full.slice(-4);
-  return plateParts(value).some(p => p === full || /^\d{4}$/.test(p) && p === last4 || /^\d{1,4}$/.test(p) && Number(p) === Number(last4));
+  const existing = plateParts(value);
+  return plateParts(plate).some(target => {
+    const last4 = target.slice(-4);
+    return existing.some(p => p === target || (/^\d{4}$/.test(p) && p === last4) || (/^\d{1,4}$/.test(p) && Number(p) === Number(last4)));
+  });
 }
 function sameDate(v: unknown, date: string, date1904: boolean): boolean {
   if (Number(v) === serial(date,date1904) || clean(v) === date) return true;
@@ -161,10 +164,15 @@ export function appendKakaoExcelReport(bytes: Uint8Array, draft: KakaoExcelDraft
     const key=c.getAttribute('r')?.replace(/\d/g,'');if(key)styles.set(key,c.getAttribute('s'));
   }
   const styleIds=reportRowCellStyles(entries,styles);
-  const suffix = normalizedPlate(draft.plate).slice(-4);
+  const suffixes = splitReportPlateTokens(draft.plate).map(token => normalizedPlate(token).slice(-4));
+  const plateValue = suffixes.length > 1
+    ? suffixes.join(' / ')
+    : suffixes[0].startsWith('0')
+      ? suffixes[0]
+      : Number(suffixes[0]);
   const dateStyle = template ? sheet.cells['A'+template.getAttribute('r')]?.z : undefined;
   const dateValue = typeof dateStyle === 'string' && (dateStyle === 'date' || /[ymd]/i.test(dateStyle.replace(/"[^"]*"/g,''))) ? serial(draft.date,date1904) : draft.date;
-  const values: (string|number)[] = [dateValue,suffix.startsWith('0') ? suffix : Number(suffix),draft.model,draft.customer,draft.driver,draft.time,draft.route,draft.serviceType,draft.overtime,draft.amount,draft.payment,draft.totalWithVat];
+  const values: (string|number)[] = [dateValue,plateValue,draft.model,draft.customer,draft.driver,draft.time,draft.route,draft.serviceType,draft.overtime,draft.amount,draft.payment,draft.totalWithVat];
   const cells = values.map((value,i) => {
     if (value === '' && (i<6||i>8)) return '';
     const col = colName(i), attrs = ` r="${col}${rowNumber}" s="${styleIds[i]}"`;

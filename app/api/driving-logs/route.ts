@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '@/lib/supabase/server';
 import { verifyServerAuth, requireHqAdmin } from '@/lib/auth/serverAuth';
 import { normalizeDateToIso,normalizeTimeHHmm } from '@/utils/dispatchConflictDetector';
@@ -7,6 +8,12 @@ import type { VehicleCustody } from '@/types/vehicleCustody';
 import { HqDrivingLog, HqDrivingLogStatus } from '@/types/drivingLogHq';
 import { passengerSummaryFromProfile } from '@/utils/drivingLogPassenger';
 import { findUnambiguousDrivingLogBooking } from '@/utils/drivingLogBookingMatch';
+import { hasLegacyExcelAccess } from '@/lib/driverReports/legacyExcelPolicy';
+import { submitReport } from '@/lib/driverReports/service';
+import {
+  formatDrivingLogForVipExcelReport,
+  resolveVipReportServiceType,
+} from '@/utils/drivingLogToVipExcelReport';
 
 export const dynamic = 'force-dynamic';
 
@@ -193,6 +200,7 @@ export async function POST(req: NextRequest) {
       endKm,
       stops,
       notes,
+      serviceType,
       status = '검토 대기',
     } = body;
 
@@ -501,10 +509,81 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // VIP Limousine Korea ONLY: simultaneously queue the submitted driver-app driving log
+    // into the legacy Excel report pipeline (same queue as the shared /report link).
+    // Strictly scoped via hasLegacyExcelAccess(org); non-VIP tenants never touch legacy Excel.
+    let vipExcelSync: {
+      attempted: boolean;
+      accepted?: boolean;
+      status: 'not_applicable' | 'draft' | 'synced' | 'duplicate' | 'skipped' | 'error';
+      submissionId?: string;
+      message?: string;
+    } = {
+      attempted: false,
+      status: isSubmitting ? 'not_applicable' : 'draft',
+    };
+
+    if (isSubmitting && hasLegacyExcelAccess(auth.session.org)) {
+      try {
+        const reportText = formatDrivingLogForVipExcelReport({
+          drivingDate: confirmedRow.driving_date || drivingDate,
+          driverName: confirmedRow.driver_name || effectiveDriverName,
+          vehiclePlate: confirmedRow.vehicle_plate || vehiclePlate || auth.session.carNumber || '',
+          customerName: confirmedRow.customer_name || customerName || '',
+          passengerCount: confirmedRow.passenger_count ?? null,
+          clockIn: confirmedRow.clock_in || clockIn || '',
+          clockOut: confirmedRow.clock_out || clockOut || '',
+          customerServiceStart: confirmedRow.customer_service_start || customerServiceStart || '',
+          customerServiceEnd: confirmedRow.customer_service_end || customerServiceEnd || '',
+          startKm: confirmedRow.start_km,
+          endKm: confirmedRow.end_km,
+          distanceKm: confirmedRow.distance_km,
+          stops: Array.isArray(confirmedRow.stops) ? confirmedRow.stops : incomingStops,
+          notes: confirmedRow.notes ?? notes ?? '',
+          serviceType,
+        });
+
+        const reportSession = {
+          ...auth.session,
+          role: 'driver' as const,
+          driverId: effectiveDriverId,
+          driverName: confirmedRow.driver_name || effectiveDriverName,
+        };
+
+        const submitted = await submitReport(
+          reportSession,
+          reportText,
+          randomUUID(),
+          resolveVipReportServiceType(serviceType)
+        );
+
+        vipExcelSync = {
+          attempted: true,
+          accepted: submitted.accepted,
+          status: submitted.accepted
+            ? submitted.duplicate
+              ? 'duplicate'
+              : 'synced'
+            : 'skipped',
+          submissionId: 'id' in submitted ? submitted.id : undefined,
+          message: submitted.reply,
+        };
+      } catch (excelErr: any) {
+        console.error('[DrivingLogs POST] VIP Excel simultaneous sync failed (non-blocking):', excelErr);
+        vipExcelSync = {
+          attempted: true,
+          accepted: false,
+          status: 'error',
+          message: excelErr?.message || 'Excel 보고서 연동 중 오류가 발생했습니다.',
+        };
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       log: mapDbRowToDrivingLog(confirmedRow),
       bookingLink,
+      vipExcelSync,
       message: isSubmitting ? '운행일지가 성공적으로 제출되었습니다.' : '임시 저장되었습니다.',
     });
   } catch (err: any) {

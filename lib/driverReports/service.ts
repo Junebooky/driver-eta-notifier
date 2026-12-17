@@ -9,6 +9,11 @@ import {organizeManagedMonth} from '@/utils/reportWorkbookRowOrder';
 import {parseDriverReport,reportReply} from '@/utils/driverReportChat';
 import {validateReportInput} from '@/utils/reportSubmissionValidation';
 import {isReportServiceType,type ReportServiceType} from '@/utils/reportServiceTypes';
+import {
+  buildReportFingerprintPayload,
+  buildRevisedResubmissionReason,
+  findMatchingAppliedSubmission,
+} from '@/utils/reportResubmission';
 import {readWorkbook,storeWorkbook} from './storage';
 import type {CockpitAuthSession} from '@/lib/auth/serverAuth';
 import type {DriverReportSubmission} from '@/types/driverReportChat';
@@ -85,6 +90,22 @@ export async function activeLedgerYear(org:string){
  const version=await db.from('report_workbook_versions').select('ledger_year').eq('org_id',org).eq('id',registry.data.active_version).single();check(version.error);
  return version.data?.ledger_year??(await currentWorkbook(org))?.year??null;
 }
+export async function findExistingAppliedForSubmission(
+ org:string,
+ submission:Pick<DriverReportSubmission,'id'|'parsed'>
+):Promise<DriverReportSubmission|null>{
+ const date=submission.parsed?.draft?.date;
+ if(!date)return null;
+ const {data,error}=await db
+  .from('report_submissions')
+  .select('id,seq,driver_id,raw_message,parsed,excel_status,review_status,excel_sheet_name,excel_row_number,submitted_at,revision,applied_version,ledger_year,last_error')
+  .eq('org_id',org)
+  .eq('excel_status','applied')
+  .eq('parsed_date',date)
+  .limit(50);
+ if(error||!Array.isArray(data))return null;
+ return findMatchingAppliedSubmission(submission,data as DriverReportSubmission[]);
+}
 export async function submitReport(session:CockpitAuthSession,raw:string,requestKey:string,serviceType?:ReportServiceType){
  assertLegacyExcelAccess(session.org);
  if(session.role!=='driver'||!session.driverId)throw new Error('기사 계정이 필요합니다.');
@@ -94,8 +115,29 @@ export async function submitReport(session:CockpitAuthSession,raw:string,request
  let year:number|null=null;try{year=await activeLedgerYear(session.org);}catch{/* Submission remains durable. */}
  const parsed=parseDriverReport(raw,session.driverName,new Date(),{workbookYear:year,nightEndHour:nightEndHour()});
  parsed.draft.serviceType=serviceType;
- // Shared public intake deduplicates by requestKey, not by report body: two people may submit identical reports.
- const fingerprint=createHash('sha256').update(session.userId==='a18a0000-0000-4000-8000-000000000001' ? 'shared|'+requestKey : (parsed.draft.date||'')+'|'+serviceType+'|'+raw.trim().replace(/\r/g,'')).digest('hex');
+ // Normalize both logged-in and shared-link reports by canonical raw text + date + serviceType
+ // so exact duplicate resends collapse instead of creating redundant review errors.
+ const fingerprint=createHash('sha256').update(buildReportFingerprintPayload(parsed.draft.date||'',serviceType,raw)).digest('hex');
+ if(!parsed.reviewReasons.length&&parsed.draft.date){
+  try{
+   const existingQuery=await db
+    .from('report_submissions')
+    .select('id,excel_status,excel_sheet_name,excel_row_number,parsed')
+    .eq('org_id',session.org)
+    .eq('excel_status','applied')
+    .eq('parsed_date',parsed.draft.date)
+    .limit(30);
+   if(Array.isArray(existingQuery.data)){
+    const matched=findMatchingAppliedSubmission(
+     {id:'',parsed},
+     existingQuery.data as Array<Pick<DriverReportSubmission,'id'|'excel_status'|'excel_sheet_name'|'excel_row_number'|'parsed'>>
+    );
+    if(matched?.excel_sheet_name&&matched.excel_row_number){
+     parsed.reviewReasons.push(buildRevisedResubmissionReason(matched.excel_sheet_name,matched.excel_row_number));
+    }
+   }
+  }catch{/* Best-effort classification; Excel duplicate check remains authoritative. */}
+ }
  const saved=await db.rpc('submit_report',{p_org:session.org,p_driver:session.driverId,p_request:requestKey,p_fingerprint:fingerprint,p_raw:raw,p_parsed:parsed,p_reply:reportReply(parsed)});
  if(saved.error?.code==='40001')throw new Error('같은 전송 번호로 내용이 변경되었습니다. 새 메시지로 보내 주세요.');check(saved.error);
  const result=saved.data as {id:string;duplicate:boolean};

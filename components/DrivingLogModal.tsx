@@ -41,13 +41,14 @@ import {
   sortRouteStopsChronologically,
 } from '@/utils/drivingLog';
 import { withCurrentProfilePassenger } from '@/utils/drivingLogPassenger';
-import Link from 'next/link';
 import { AddScheduleModal } from './AddScheduleModal';
 import { haptics } from '@/utils/haptics';
-import { submitDriverLogToHqDb } from '@/utils/drivingLogHqStorage';
+import { submitDriverLogToHqDb, type VipExcelSyncResult } from '@/utils/drivingLogHqStorage';
 import { selectDrivingLogForHydration } from '@/utils/drivingLogContinuity';
 import { HqDrivingLog } from '@/types/drivingLogHq';
 import { findVipVehicle } from '@/utils/vehicleData';
+import { REPORT_SERVICE_TYPES, type ReportServiceType } from '@/utils/reportServiceTypes';
+import { useTenantPresentation } from '@/components/taas/TenantPresentation';
 
 function resolveDriverAvatarFallback(name?: string | null): string {
   const n = (name || '').trim();
@@ -80,12 +81,16 @@ const DrivingLogModalContent: React.FC<{
   onOpenLocationSearch?: () => void;
   selectedLocationFromMap?: { name: string; address?: string } | null;
 }> = ({ presentation, onClose, driverProfile, bookingId, onOpenProfileModal, onUpdateProfile, onOpenLocationSearch, selectedLocationFromMap }) => {
+  const brand = useTenantPresentation();
+  const showVipReportServiceType = !brand || Boolean(brand.legacyReportExcel);
   const scrollContainerRef = useRef<HTMLElement>(null);
 
   // Master driving log state initialized purely (booking-aware)
   const [logData, setLogData] = useState<DrivingLogData>(() =>
     loadDrivingLogDraft(driverProfile, undefined, undefined, bookingId)
   );
+  const [vipServiceType, setVipServiceType] = useState<ReportServiceType>('의전');
+  const [lastVipExcelSync, setLastVipExcelSync] = useState<VipExcelSyncResult | null>(null);
 
   const [fetchedAvatarUrl, setFetchedAvatarUrl] = useState<string | null>(driverProfile.avatarUrl || null);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
@@ -675,13 +680,17 @@ const DrivingLogModalContent: React.FC<{
         custodyId: logData.custodyId,
       };
 
-      const res = await submitDriverLogToHqDb(payload);
+      const res = await submitDriverLogToHqDb({
+        ...payload,
+        ...(showVipReportServiceType ? { serviceType: vipServiceType } : {}),
+      });
       if (!res.ok) {
         alert(`운행일지 제출 실패: ${res.error || '서버 저장에 실패했습니다.'}`);
         return;
       }
 
       haptics.success();
+      setLastVipExcelSync(res.vipExcelSync || null);
       const saved = { ...logData, submissionId: res.log?.id || logData.submissionId, bookingId: res.log?.bookingId || logData.bookingId || bookingId, hqStatus: res.log?.status, carNumber: res.log?.vehiclePlate || logData.carNumber, vehicleId: res.log?.vehicleId || logData.vehicleId, status: 'submitted' as const };
       setLogData(saved); saveDrivingLogDraft(saved);
       setIsPreviewSubmitModalOpen(true);
@@ -1325,7 +1334,37 @@ const DrivingLogModalContent: React.FC<{
         </section>
 
         {/* 7. Bottom Action Buttons inside Modal Card */}
-        <div className="px-4 pb-4 pt-2 bg-inherit shrink-0">
+        <div className="px-4 pb-4 pt-2 bg-inherit shrink-0 space-y-2.5">
+          {showVipReportServiceType && (
+            <div className="bg-white border border-slate-100/90 shadow-[0_3px_12px_rgba(15,23,42,0.04)] rounded-2xl p-2.5">
+              <div className="flex items-center justify-between px-1 mb-1.5">
+                <span className="text-[11px] font-bold text-slate-500">운행 유형 (Excel 보고서 연동)</span>
+                <span className="text-[10px] font-medium text-[#1E60F3]">제출 시 자동 접수</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {REPORT_SERVICE_TYPES.map((type) => {
+                  const active = vipServiceType === type;
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => {
+                        haptics.selection();
+                        setVipServiceType(type);
+                      }}
+                      className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
+                        active
+                          ? 'bg-[#1E60F3] text-white shadow-[0_3px_10px_rgba(30,96,243,0.28)]'
+                          : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {type}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -1338,9 +1377,10 @@ const DrivingLogModalContent: React.FC<{
             <button
               type="button"
               onClick={handleSubmitLog}
-              className="flex-1 h-12 sm:h-13 bg-[#1E60F3] text-white text-sm font-extrabold rounded-2xl shadow-[0_6px_18px_rgba(30,96,243,0.30)] hover:bg-[#1650D6] active:scale-98 transition-all cursor-pointer"
+              disabled={isSubmittingLog}
+              className="flex-1 h-12 sm:h-13 bg-[#1E60F3] text-white text-sm font-extrabold rounded-2xl shadow-[0_6px_18px_rgba(30,96,243,0.30)] hover:bg-[#1650D6] active:scale-98 transition-all cursor-pointer disabled:opacity-60"
             >
-              운행일지 제출하기
+              {isSubmittingLog ? '제출 중...' : '운행일지 제출하기'}
             </button>
           </div>
         </div>
@@ -1678,32 +1718,47 @@ const DrivingLogModalContent: React.FC<{
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
-              작성하신 <span className="font-bold text-slate-800">{logData.driverName || '윤태준'}</span> 기사님의 운행일지
+              작성하신 <span className="font-bold text-slate-800">{displayDriverName}</span> 기사님의 운행일지
               (운행 경로 <span className="font-bold text-[#1E60F3]">{logData.stops.length}건</span>, 총 근무 <span className="font-bold text-slate-800">{logData.totalDutyHours}</span>)가
-              본사 <span className="font-bold text-slate-800">[운행일지 관리]</span> 시스템으로 즉시 전송되었습니다.
+              본사로 정상 제출되었습니다.
             </p>
 
-            <div className="space-y-2 pt-1">
-              <Link
-                href="/hq?tab=driving_logs"
-                onClick={() => {
-                  setIsPreviewSubmitModalOpen(false);
-                  onClose();
-                }}
-                className="w-full py-3 bg-[#1E60F3] hover:bg-blue-600 text-white text-xs font-bold rounded-xl shadow-[0_4px_14px_rgba(30,96,243,0.35)] flex items-center justify-center gap-1.5 transition-all"
+            {lastVipExcelSync?.attempted && (
+              <div
+                className={`rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                  lastVipExcelSync.status === 'synced' || lastVipExcelSync.status === 'duplicate'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                    : 'bg-amber-50 text-amber-800 border border-amber-100'
+                }`}
               >
-                <span>HQ 운행일지 관리에서 확인하기</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+                {lastVipExcelSync.status === 'synced' && (
+                  <span className="font-semibold">
+                    VIP Excel 보고서({vipServiceType})에도 함께 접수되었습니다.
+                  </span>
+                )}
+                {lastVipExcelSync.status === 'duplicate' && (
+                  <span className="font-semibold">
+                    동일한 VIP Excel 보고서가 이미 접수되어 있습니다.
+                  </span>
+                )}
+                {(lastVipExcelSync.status === 'skipped' || lastVipExcelSync.status === 'error') && (
+                  <span className="font-medium">
+                    Excel 보고서 자동 연동 안내: {lastVipExcelSync.message || '필수 항목 확인이 필요합니다.'}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="pt-1">
               <button
                 type="button"
                 onClick={() => {
                   setIsPreviewSubmitModalOpen(false);
                   onClose();
                 }}
-                className="w-full py-2.5 border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-bold rounded-xl transition-all"
+                className="w-full py-3 bg-[#1E60F3] hover:bg-blue-600 text-white text-xs font-bold rounded-xl shadow-[0_4px_14px_rgba(30,96,243,0.35)] transition-all cursor-pointer"
               >
-                확인 (창 닫기)
+                확인
               </button>
             </div>
           </div>

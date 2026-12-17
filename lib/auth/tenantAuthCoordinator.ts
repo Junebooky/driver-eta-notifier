@@ -21,7 +21,7 @@ export type TenantRefresh<T> = ( )=>Promise<TenantRead<T>>;
  */
 export function browserTenantAuthLock():TenantAuthLock|null{
  if(typeof window==='undefined'||!window.isSecureContext||typeof navigator==='undefined'||!navigator.locks)return null;
- return {request:<T>(name:string,work:()=>Promise<T>)=>navigator.locks.request(name,{mode:'exclusive'},()=>work())};
+ return {request:<T>(name:string,work:()=>Promise<T>):Promise<T>=>navigator.locks.request(name,{mode:'exclusive'},()=>work()) as Promise<T>};
 }
 
 /** The callback must await the complete HTTP response, including cookie updates.

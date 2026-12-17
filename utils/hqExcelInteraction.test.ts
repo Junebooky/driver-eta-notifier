@@ -31,6 +31,9 @@ test('HQ has a real manual refresh with feedback and only the latest Excel downl
  assert.match(ui,/onClick=\{\(\)=>void manualRefresh\(\)\}/);
  assert.match(ui,/hq-excel-download-lift/);
  assert.doesNotMatch(ui,/원본 백업<\/a>/);
+ assert.doesNotMatch(ui,/sender_type==='driver'\?'기사':'관리자'/);
+ assert.match(ui,/extractRawFieldValue/);
+ assert.match(ui,/cardError&&<p role="alert"/);
  const styles=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
  assert.match(styles,/hq-report-unread-shake 30s/);
  assert.match(styles,/prefers-reduced-motion: no-preference/);

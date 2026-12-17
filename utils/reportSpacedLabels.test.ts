@@ -82,8 +82,13 @@ test('spacing tolerance rejects empty fields and sends ambiguous duplicates for 
   assert.ok(parseDriverReport(duplicate,undefined,new Date('2026-11-25'),{workbookYear:2026}).reviewReasons.length);
  }
  const multiple=raw.replace('125호9982','125호9982/700호1458');
- assert.equal(parseKakaoExcelReport(multiple,2026).draft.plate,'');
- assert.ok(parseDriverReport(multiple,undefined,new Date('2026-11-25'),{workbookYear:2026}).reviewReasons.length);
+ const parsedMultiple=parseDriverReport(multiple,undefined,new Date('2026-11-25'),{workbookYear:2026});
+ assert.deepEqual(parsedMultiple.reviewReasons,[]);
+ assert.equal(parsedMultiple.draft.plate,'125호 9982 / 700호 1458');
+ assert.equal(parsedMultiple.draft.model,'스프린터 319 / 스프린터 519');
+ const unknownMultiple=raw.replace('125호9982','125호9982/9999');
+ assert.equal(parseKakaoExcelReport(unknownMultiple,2026).draft.plate,'');
+ assert.ok(parseDriverReport(unknownMultiple,undefined,new Date('2026-11-25'),{workbookYear:2026}).reviewReasons.length);
  const inconsistent=raw.replace('2시간20분','2시간30분(기재 오류)');
  assert.ok(parseDriverReport(inconsistent,undefined,new Date('2026-11-25'),{workbookYear:2026}).reviewReasons.some(x=>x.includes('총시간')));
 });

@@ -1,13 +1,18 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Upload,Download,RefreshCw,ChevronRight,Check} from 'lucide-react';
-import {HqSearchInput} from '@/components/hq/ui';
+import {HqButton,HqSearchInput} from '@/components/hq/ui';
 import {HqExcelSectionIcon} from './HqExcelSectionIcon';
 import {HqExcelWorkbookView,type ReportExcelFocus} from './HqExcelWorkbookView';
 import type {DriverReportSubmission,ReportChatMessage} from '@/types/driverReportChat';
-import {reportDisplayStatus,reportMatchesFilter,visibleHqReportMessages,type ReportHqFilter} from '@/utils/reportHqPresentation';
+import {reportSubmissionDisplayStatus,reportMatchesFilter,visibleHqReportMessages,type ReportHqFilter} from '@/utils/reportHqPresentation';
+import {computeReportLineDiff,summarizeDraftFieldChanges} from '@/utils/reportResubmission';
 type Version={id:string;generation:number;kind:string;created_at:string};
 const json=async(url:string,init?:RequestInit)=>{const r=await fetch(url,{cache:'no-store',...init});const d=await r.json();if(!r.ok)throw new Error(d.error||'처리하지 못했습니다.');return d;};
+function extractRawFieldValue(rawMessage:string,label:string):string{
+ const pattern=new RegExp(`^[\\t ]*${label.split('').join('[\\t ]*')}[\\t ]*[:：][\\t ]*(.*?)[\\t ]*$`,'im');
+ return rawMessage.match(pattern)?.[1]?.trim()||'';
+}
 export function HqDriverReportInbox() {
  const [reports,setReports]=useState<DriverReportSubmission[]>([]),[versions,setVersions]=useState<Version[]>([]);
  const [workbook,setWorkbook]=useState<{active_version:string;filename:string;year:number}|null>(null);
@@ -16,6 +21,8 @@ export function HqDriverReportInbox() {
  const [refreshing,setRefreshing]=useState(false),[refreshComplete,setRefreshComplete]=useState(false);
  const refreshFeedbackTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
  const [chat,setChat]=useState<ReportChatMessage[]>([]),[audit,setAudit]=useState<{id:string;action:string;created_at:string}[]>([]);
+ const [matchedExisting,setMatchedExisting]=useState<DriverReportSubmission|null>(null);
+ const [cardError,setCardError]=useState('');
  const [corrected,setCorrected]=useState(''),[note,setNote]=useState(''),[version,setVersion]=useState('');
  const [search,setSearch]=useState('');
  const [excelFocus,setExcelFocus]=useState<ReportExcelFocus|null>(null);
@@ -50,7 +57,7 @@ export function HqDriverReportInbox() {
    const currentId=isExpanded?selection.current:null;
    if(currentId){
     const details=await json('/api/hq/driver-reports?submissionId='+encodeURIComponent(currentId));
-    if(selection.current===currentId){setChat(details.messages);setAudit(details.audit);}
+    if(selection.current===currentId){setChat(details.messages);setAudit(details.audit);setMatchedExisting(details.matchedExisting||null);}
    }
    setMessage('');
    setRefreshComplete(true);
@@ -66,10 +73,17 @@ export function HqDriverReportInbox() {
    void json('/api/hq/report-reads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({submissionId:s.id})})
     .then(()=>setUnreadIds(previous=>previous.filter(id=>id!==s.id)))
     .catch(error=>setMessage((error as Error).message));
-  }setSelected(s);setCorrected(`${s.parsed.draft.date.replace(/(\d{4})-(\d{2})-(\d{2})/,'$1년 $2월 $3일')}\n수행담당 : ${s.parsed.draft.driver}\n차량번호 : ${s.parsed.draft.plate}\n고객명 : ${s.parsed.draft.customer}\n시작 시간 : ${s.parsed.draft.time.split('~')[0]||''}\n종료 시간 : ${s.parsed.draft.time.split('~')[1]||''}\n운행일지\n${s.parsed.draft.route.split(' - ').join(' → ')}`);setChat([]);setAudit([]);setNote('');
-  try{const r=await json('/api/hq/driver-reports?submissionId='+s.id);if(selection.current===s.id){setChat(r.messages);setAudit(r.audit);}}catch(e){setMessage((e as Error).message);}
+  }setSelected(s);setMatchedExisting(null);setCardError('');
+  const initialPlate=s.parsed.draft.plate||extractRawFieldValue(s.raw_message,'차량번호');
+  const initialCustomer=s.parsed.draft.customer||extractRawFieldValue(s.raw_message,'고객명');
+  const initialDriver=s.parsed.draft.driver||extractRawFieldValue(s.raw_message,'수행담당');
+  const [parsedStart,parsedEnd]=s.parsed.draft.time.split('~');
+  const initialStart=parsedStart||extractRawFieldValue(s.raw_message,'시작시간');
+  const initialEnd=parsedEnd||extractRawFieldValue(s.raw_message,'종료시간');
+  setCorrected(`${(s.parsed.draft.date||'').replace(/(\d{4})-(\d{2})-(\d{2})/,'$1년 $2월 $3일')}\n수행담당 : ${initialDriver}\n차량번호 : ${initialPlate}\n고객명 : ${initialCustomer}\n시작 시간 : ${initialStart}\n종료 시간 : ${initialEnd}\n운행일지\n${s.parsed.draft.route.split(' - ').join(' → ')}`);setChat([]);setAudit([]);setNote('');
+  try{const r=await json('/api/hq/driver-reports?submissionId='+s.id);if(selection.current===s.id){setChat(r.messages);setAudit(r.audit);setMatchedExisting(r.matchedExisting||null);}}catch(e){const msg=(e as Error).message;setCardError(msg);setMessage(msg);}
  }
- async function action(body:unknown){setBusy(true);try{await json('/api/hq/driver-reports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});await refresh();setSelected(null);setIsExpanded(false);setMessage('처리 결과를 갱신했습니다.');}catch(e){setMessage((e as Error).message);}finally{setBusy(false);}}
+ async function action(body:unknown){setBusy(true);setCardError('');try{await json('/api/hq/driver-reports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});await refresh();setSelected(null);setMatchedExisting(null);setCardError('');setIsExpanded(false);setMessage('처리 결과를 갱신했습니다.');}catch(e){const msg=(e as Error).message;setCardError(msg);setMessage(msg);}finally{setBusy(false);}}
  const btn='inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 disabled:opacity-40';
 
  async function uploadWorkbook(chosen:File,source?:{year:number;expectedVersion:string}){
@@ -200,7 +214,7 @@ export function HqDriverReportInbox() {
        </div>
       )}
 
-      <span className={'shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold tracking-[-0.01em] '+(report.excel_status==='applied'?'bg-[#E8F0FE] text-[#2463EB]':'bg-[#F2F4F7] text-[#667085]')}>{reportDisplayStatus(report.excel_status)}</span>
+      <span className={'shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold tracking-[-0.01em] '+(report.excel_status==='applied'?'bg-[#E8F0FE] text-[#2463EB]':'bg-[#F2F4F7] text-[#667085]')}>{reportSubmissionDisplayStatus(report.excel_status,report.review_status)}</span>
       <button type="button" aria-label="상세 내용 토글" onClick={()=>void detail(report)} className="shrink-0 p-0.5 text-[#8E9BAA] hover:text-[#475569] transition-colors cursor-pointer focus:outline-none">
        <ChevronRight size={17} strokeWidth={2} className={'transition-transform duration-200 '+(selected?.id===report.id&&isExpanded?'rotate-90':'')}/>
       </button>
@@ -218,11 +232,71 @@ export function HqDriverReportInbox() {
       Excel에서 위치 보기 · {selected.excel_sheet_name} · {selected.excel_row_number}행
      </button>
     :<p className="text-xs text-[#7A879A]">{selected.excel_status==='archived'
-      ? '이전 Excel에 보관된 보고입니다. 새 원본에는 자동 중복 등록되지 않습니다.'
+      ? (selected.review_status==='superseded_applied'
+        ? '기존 반영 행에 병합 반영된 수정 재전송입니다.'
+        : selected.review_status==='dismissed_duplicate'
+          ? '기존 기록을 유지하고 중복 제외 처리한 보고입니다.'
+          : '이전 Excel에 보관된 보고입니다. 새 원본에는 자동 중복 등록되지 않습니다.')
       : 'Excel 반영 확인 필요'}</p>}
-   {(selected.last_error||selected.parsed.reviewReasons.length>0)&&<details className="text-xs text-[#6D7B90]"><summary className="cursor-pointer py-1">확인 항목 보기</summary><div className="mt-2 space-y-1 rounded-xl bg-white p-3">{selected.parsed.reviewReasons.map((reason,index)=><p key={index}>{reason}</p>)}{selected.last_error&&<p>{selected.last_error}</p>}</div></details>}
-   <div aria-label="제출 대화 기록" className="max-h-60 space-y-2 overflow-y-auto">{visibleHqReportMessages(chat).map(m=><p key={m.id} className="whitespace-pre-wrap rounded-xl bg-white p-3 text-xs leading-5 text-[#596981]"><span className="font-semibold">{m.sender_type==='driver'?'기사':'관리자'} · </span>{m.body}</p>)}</div>
-   {<><label className="block text-xs font-medium text-slate-500">확인한 보고 내용 (원문은 보관됩니다)<textarea value={corrected} onChange={e=>setCorrected(e.target.value)} rows={7} className="mt-2 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-700"/></label><label className="block text-xs text-slate-500">검토 메모<input value={note} onChange={e=>setNote(e.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 p-3 text-sm"/></label><div className="flex flex-wrap gap-2"><button disabled={busy} className={btn} onClick={()=>void action({action:'review',id:selected.id,revision:selected.revision,correctedMessage:corrected,note})}>{selected.applied_version?'정정 후 기존 기록 반영':'확인 후 반영'}</button>{selected.excel_status!=='archived'&&<button disabled={busy} className={btn} onClick={()=>void action({action:'retry',id:selected.id})}>기존 내용 재처리</button>}</div></>}
+   {matchedExisting&&!['applied','archived'].includes(selected.excel_status)&&(()=>{
+    const fieldChanges=summarizeDraftFieldChanges(matchedExisting.parsed.draft,selected.parsed.draft);
+    const diffLines=computeReportLineDiff(matchedExisting.raw_message,selected.raw_message);
+    return (
+     <section aria-label="기존 반영 기록과 변경 내용 비교" className="space-y-2.5 rounded-xl bg-white p-3.5 shadow-[0_3px_10px_rgba(35,49,78,0.04)]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+       <p className="text-xs font-semibold text-[#17233B]">
+        기존 반영 기록 ({matchedExisting.excel_sheet_name} {matchedExisting.excel_row_number}행 · #{matchedExisting.seq})과 겹치는 재전송
+       </p>
+       <button type="button" onClick={()=>viewExcelLocation(matchedExisting)}
+        className="text-xs font-semibold text-[#1E60F3] hover:underline cursor-pointer">
+        기존 행 위치 보기
+       </button>
+      </div>
+      {fieldChanges.length>0 ? (
+       <div className="space-y-1 rounded-lg bg-[#FAFBFD] p-2.5 text-xs">
+        {fieldChanges.map(change=>(
+         <div key={change.label} className="flex flex-wrap items-baseline gap-1.5">
+          <span className="font-semibold text-[#4D607C]">{change.label}:</span>
+          <span className="line-through text-[#A34E45]">{change.before||'(비어 있음)'}</span>
+          <span className="text-[#95A3B9]">→</span>
+          <span className="font-medium text-[#1E60F3]">{change.after||'(비어 있음)'}</span>
+         </div>
+        ))}
+       </div>
+      ) : (
+       <p className="text-[11px] text-[#73839D]">Excel A~L열 항목은 동일하며 원문(경비·특이사항 등)만 변경되었습니다.</p>
+      )}
+      <div className="max-h-48 overflow-y-auto rounded-lg bg-[#FAFBFD] p-2.5 font-mono text-[11px] leading-5">
+       {diffLines.map((line,index)=>(
+        <div key={index} className={
+         line.type==='removed'
+          ? 'rounded bg-[#FFF4F2] px-1.5 text-[#A34E45]'
+          : line.type==='added'
+           ? 'rounded bg-[#EEF3FF] px-1.5 text-[#1E60F3]'
+           : 'px-1.5 text-[#73839D]'
+        }>
+         <span className="mr-1.5 select-none">{line.type==='removed'?'-':line.type==='added'?'+':' '}</span>
+         <span className="whitespace-pre-wrap break-all">{line.text||' '}</span>
+        </div>
+       ))}
+      </div>
+      <div className="flex flex-wrap gap-2 pt-0.5">
+       <HqButton variant="primary" size="sm" disabled={busy}
+        onClick={()=>void action({action:'overwrite_existing',id:selected.id,revision:selected.revision,targetId:matchedExisting.id,targetRevision:matchedExisting.revision,correctedMessage:corrected,note})}>
+        새 내용으로 기존 행({matchedExisting.excel_sheet_name} {matchedExisting.excel_row_number}행) 덮어쓰기
+       </HqButton>
+       <HqButton variant="secondary" size="sm" disabled={busy}
+        onClick={()=>void action({action:'dismiss_duplicate',id:selected.id,revision:selected.revision,note})}>
+        기존 기록 유지 · 중복 닫기
+       </HqButton>
+      </div>
+     </section>
+    );
+   })()}
+   {(selected.last_error||selected.parsed.reviewReasons.length>0)&&<details open={!['applied','archived'].includes(selected.excel_status)} className="text-xs text-[#6D7B90]"><summary className="cursor-pointer py-1 font-medium">확인 항목 보기</summary><div className="mt-2 space-y-1 rounded-xl bg-white p-3">{selected.parsed.reviewReasons.map((reason,index)=><p key={index}>{reason}</p>)}{selected.last_error&&<p>{selected.last_error}</p>}</div></details>}
+   <div aria-label="제출 대화 기록" className="max-h-60 space-y-2 overflow-y-auto">{visibleHqReportMessages(chat).map(m=><p key={m.id} className="whitespace-pre-wrap rounded-xl bg-white p-3 text-xs leading-5 text-[#596981]">{m.sender_type!=='driver'&&<span className="font-semibold">관리자 · </span>}{m.body}</p>)}</div>
+   {cardError&&<p role="alert" className="rounded-xl bg-[#FFF4F2] px-3 py-2.5 text-xs font-medium text-[#A34E45]">{cardError}</p>}
+   {<><label className="block text-xs font-medium text-slate-500">확인한 보고 내용 (원문은 보관됩니다)<textarea value={corrected} onChange={e=>{setCorrected(e.target.value);if(cardError)setCardError('');}} rows={7} className="mt-2 w-full rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-700"/></label><label className="block text-xs text-slate-500">검토 메모<input value={note} onChange={e=>setNote(e.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 p-3 text-sm"/></label><div className="flex flex-wrap gap-2"><button disabled={busy} className={btn} onClick={()=>void action({action:'review',id:selected.id,revision:selected.revision,correctedMessage:corrected,note})}>{busy?'반영 중…':(selected.applied_version?'정정 후 기존 기록 반영':'확인 후 반영')}</button>{selected.excel_status!=='archived'&&<button disabled={busy} className={btn} onClick={()=>void action({action:'retry',id:selected.id})}>기존 내용 재처리</button>}</div></>}
    <details><summary className="text-xs text-slate-500">수정 이력</summary>{audit.map(a=><p key={a.id} className="mt-2 text-xs text-slate-500">{a.created_at} · {a.action}</p>)}</details>
   </div>}
       </div>

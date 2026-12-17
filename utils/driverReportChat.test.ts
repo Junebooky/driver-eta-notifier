@@ -22,7 +22,19 @@ test('10 hour duty threshold excludes night minutes from ordinary OT',()=>{
 test('uncertain plate, period, year, overnight and impersonated names require review',()=>{
  assert.ok(parseDriverReport(raw(undefined,'1458')).vehicleUuid);
  assert.ok(parseDriverReport(raw(undefined,'9999')).reviewReasons.length);
- assert.ok(parseDriverReport(raw(undefined,'700호1458/711하1058')).reviewReasons.length);
+ assert.ok(parseDriverReport(raw(undefined,'700호1458/9999')).reviewReasons.length);
+ const dual=parseDriverReport(raw(undefined,'116허1336 /142호8407'));
+ assert.deepEqual(dual.reviewReasons,[]);
+ assert.equal(dual.draft.plate,'116허 1336 / 142호 8407');
+ assert.equal(dual.draft.model,'G90 LWB / 스타리아');
+ for(const externalPlate of ['703서2660','223호9831']){
+  const external=parseDriverReport(raw(undefined,externalPlate));
+  assert.deepEqual(external.reviewReasons,[]);
+  assert.equal(external.warnings.some(w=>w.includes('차량')||w.includes('차종')),false);
+  assert.equal(external.draft.plate,externalPlate);
+  assert.equal(external.draft.model,'');
+  assert.equal(external.vehicleUuid,null);
+ }
  assert.ok(parseDriverReport(raw().replace('2026년 10월 24일','10월 24일')).reviewReasons.some(s=>s.includes('연도')));
  assert.ok(parseDriverReport(raw().replace('10월 24일','10월 24일~30일')).reviewReasons.length);
  assert.ok(parseDriverReport(raw('22:00~02:00')).reviewReasons.length);

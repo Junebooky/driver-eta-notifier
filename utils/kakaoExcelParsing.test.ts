@@ -46,11 +46,15 @@ test('Periods and multiple plates require explicit review; overnight is never si
     assert.equal(parsed.draft.date,'');
     assert.ok(parsed.warnings.some(w => w.includes('기간')));
   }
-  for (const plate of ['703서2660/2874','700호1458, 700호1234']) {
+  for (const plate of ['703서2660/2874','700호1458 / 미정']) {
     const parsed = parseKakaoExcelReport(input.replace('700호 1458',plate));
     assert.equal(parsed.draft.plate,'');
     assert.equal(parsed.draft.model,'');
   }
+  const unregisteredFull = parseKakaoExcelReport(input.replace('700호 1458','703서2660'), 2026);
+  assert.equal(unregisteredFull.draft.plate,'703서2660');
+  assert.equal(unregisteredFull.draft.model,'');
+  assert.deepEqual(validateKakaoExcelDraft(unregisteredFull.draft,2026),[]);
   assert.equal(parseKakaoExcelReport(input.replace('09:15','17:30').replace('17:20','00:20')).draft.time,'');
   const draft = parseKakaoExcelReport(input).draft;
   assert.deepEqual(validateKakaoExcelDraft({...draft,time:'11(13:20~24:20)'}),[]);

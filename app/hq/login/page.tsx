@@ -1,4 +1,7 @@
 import { LoginForm } from '@/components/LoginForm';
+import { isDevAuthAllowed } from '@/lib/auth/serverAuth';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata = {
   title: 'HQ 관리자 로그인 | VIP Limousine Korea',
@@ -6,5 +9,5 @@ export const metadata = {
 };
 
 export default function HqLoginPage() {
-  return <LoginForm initialPortal="hq" />;
+  return <LoginForm initialPortal="hq" allowDevQuickLogin={isDevAuthAllowed()} />;
 }

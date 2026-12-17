@@ -1,2 +1,8 @@
 import { LoginForm } from '@/components/LoginForm';
-export default function LoginPage() { return <LoginForm />; }
+import { isDevAuthAllowed } from '@/lib/auth/serverAuth';
+
+export const dynamic = 'force-dynamic';
+
+export default function LoginPage() {
+  return <LoginForm allowDevQuickLogin={isDevAuthAllowed()} />;
+}

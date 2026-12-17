@@ -935,9 +935,18 @@ export interface FetchHqDrivingLogsResult {
   error?: string;
 }
 
+export interface VipExcelSyncResult {
+  attempted: boolean;
+  accepted?: boolean;
+  status: 'not_applicable' | 'draft' | 'synced' | 'duplicate' | 'skipped' | 'error';
+  submissionId?: string;
+  message?: string;
+}
+
 export interface SubmitDriverLogResult {
   ok: boolean;
   log?: HqDrivingLog;
+  vipExcelSync?: VipExcelSyncResult;
   error?: string;
 }
 
@@ -961,7 +970,9 @@ export async function fetchHqDrivingLogsFromDb(): Promise<FetchHqDrivingLogsResu
 /**
  * Submits driving log to Supabase DB via /api/driving-logs
  */
-export async function submitDriverLogToHqDb(newLog: Partial<HqDrivingLog>): Promise<SubmitDriverLogResult> {
+export async function submitDriverLogToHqDb(
+  newLog: Partial<HqDrivingLog> & { serviceType?: string }
+): Promise<SubmitDriverLogResult> {
   try {
     const res = await fetch('/api/driving-logs', {
       method: 'POST',
@@ -971,7 +982,7 @@ export async function submitDriverLogToHqDb(newLog: Partial<HqDrivingLog>): Prom
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok && data.log) {
       saveHqDrivingLogs([data.log, ...getHqDrivingLogs().filter(log => log.id !== data.log.id)]);
-      return { ok: true, log: data.log };
+      return { ok: true, log: data.log, vipExcelSync: data.vipExcelSync };
     }
     return { ok: false, error: data.error || '운행일지를 서버에 저장하지 못했습니다.' };
   } catch (err: any) {

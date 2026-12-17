@@ -1,7 +1,7 @@
 {
-  "name": "Protocol Cockpit",
-  "short_name": "Cockpit",
-  "description": "VIP 의전 드라이버 전용 스마트 관제 런처",
+  "name": "VIP 리무진",
+  "short_name": "VIP 리무진",
+  "description": "VIP 리무진 코리아 기사 전용 운행 앱",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

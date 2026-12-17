@@ -7,7 +7,6 @@ import { useDriverProfile, getOrCreateDeviceUuid } from '@/hooks/useDriverProfil
 import { useLocation } from '@/hooks/useLocation';
 import { Header } from '@/components/Header';
 import { ProfileModal } from '@/components/ProfileModal';
-import { AdminPinModal } from '@/components/AdminPinModal';
 import { OriginDestinationSelector } from '@/components/OriginDestinationSelector';
 import { QuickActionBar } from '@/components/QuickActionBar';
 import { CustomPresetModal } from '@/components/CustomPresetModal';
@@ -1689,37 +1688,11 @@ export default function DriverCockpit() {
           onSelectNavi={(prov) => {
             setPreferredNavi(prov);
           }}
-          onOpenAdminModal={() => setIsAdminModalOpen(true)}
-          isAdmin={isAdmin}
           isHidden={isBarsHidden}
         />
 
         {/* Add to Home Screen Guidance Banner */}
         <A2HSBanner />
-
-        {/* Admin Mode Active Banner */}
-        {isAdmin && (
-          <div className="px-4 py-2 bg-blue-600 text-white text-xs font-bold flex items-center justify-between shadow-sm animate-fade-in">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-blue-300 animate-ping" />
-              관리자 모드 활성화
-            </span>
-            <div className="flex items-center gap-1.5">
-              <Link
-                href="/hq"
-                className="px-2 py-0.5 rounded bg-white text-[#1E60F3] hover:bg-blue-50 text-[11px] font-extrabold cursor-pointer transition-colors shadow-2xs"
-              >
-                HQ 대시보드 ➔
-              </Link>
-              <button
-                onClick={() => handleToggleAdmin(false)}
-                className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-[11px] font-extrabold cursor-pointer"
-              >
-                종료
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* Tab View Switch: [운행 대시보드] vs [배차 스케줄] */}
         {activeTab === 'drive' ? (
@@ -1927,14 +1900,6 @@ export default function DriverCockpit() {
           setIsOnboarding(false); setOnboardingStage(null);
           return true;
         }}
-      />
-
-      {/* Admin Mode Master PIN ('1010') Modal */}
-      <AdminPinModal
-        isOpen={isAdminModalOpen}
-        onClose={() => setIsAdminModalOpen(false)}
-        isAdmin={isAdmin}
-        onToggleAdmin={handleToggleAdmin}
       />
 
       {/* Custom VIP Preset Add / Edit Modal */}

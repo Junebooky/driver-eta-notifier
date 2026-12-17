@@ -35,7 +35,7 @@ test('same code builds separate host-scoped manifests and metadata; existing lau
  assert.equal((await tenantManifestResponse(ch.hostname,{...deps,lookup:async()=>({...ch,icon512:'https://foreign.test/x'})})).status,404);
  assert.equal((await tenantManifestResponse(ch.hostname,{...deps,lookup:async()=>({...ch,appName:'bad\nname'})})).status,404);
  assert.equal((await tenantManifestCandidate(ch.hostname)).status,404);
- const legacy=JSON.parse(readFileSync('public/manifest.json','utf8'));assert.equal(legacy.name,'Protocol Cockpit');assert.equal(legacy.start_url,'/');
+ const legacy=JSON.parse(readFileSync('public/manifest.json','utf8'));assert.equal(legacy.name,'VIP 리무진');assert.equal(legacy.start_url,'/');
  assert.equal(accountHome({role:'hq_admin'}),'/hq?tab=dashboard');assert.equal(accountHome({role:'driver'}),'/');
 });
 test('brand icon is derived from verified host and digest, not caller path; reject corruption and revocation',async()=>{
