@@ -27,6 +27,7 @@ import { formatKoreanMobileForDisplay, getDialablePhoneHref } from '@/utils/kore
 import { HqDriverAssetManagerModal } from './HqDriverAssetManagerModal';
 import { sanitizeInitialDispatchCardPlate } from '@/utils/driverDispatchCardVehicles';
 import { HqDriverEditModal } from './HqDriverEditModal';
+import { HqDriverAccountCard } from './HqDriverAccountCard';
 import { getKstTodayDateStr } from '@/utils/dispatchConflictDetector';
 import { HqButton, HqTextarea } from '@/components/hq/ui';
 import { HqInlineFeedback } from '@/components/hq/ui/HqInlineFeedback';
@@ -754,6 +755,7 @@ export const HqDriverDetailSplitView: React.FC<HqDriverDetailSplitViewProps> = (
               </button>
             )}
           </div>
+          <HqDriverAccountCard driverId={activeDriver.id} driverName={activeDriver.name} />
           <div className="border-t border-[#EEF1F5] pt-3">
             <HqButton variant="danger" size="sm" onClick={()=>{setRemoveError('');setShowRemoveConfirm(true);}}>
               <Trash2 className="size-4"/> 기사 등록 해제

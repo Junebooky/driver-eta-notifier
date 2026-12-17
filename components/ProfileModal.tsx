@@ -2,11 +2,12 @@
 
 import React, { useState, useEffect } from 'react';
 import { DriverProfile, NaviProvider } from '@/types';
-import { X, User, Car, Users, Navigation, Check, Phone, ChevronDown, LogOut } from 'lucide-react';
+import { X, User, Car, Users, Navigation, Check, Phone, ChevronDown, LogOut, KeyRound, Eye, EyeOff } from 'lucide-react';
 import { haptics } from '@/utils/haptics';
 import { ENABLE_DEV_FLEET_SWITCHER, FleetPresetDriver } from '@/utils/constants';
 import { getStoredVehicleProfile } from '@/hooks/useDriverProfile';
 import { logoutClientSession } from '@/utils/cockpitClientAuth';
+import { MIN_PASSWORD_LENGTH, validateNewPassword } from '@/utils/driverAccountPassword';
 
 interface ProfileModalProps {
   isOpen: boolean;
@@ -109,6 +110,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [fleetPresets, setFleetPresets] = useState<FleetPresetDriver[]>([]);
   const [isHochaPickerOpen, setIsHochaPickerOpen] = useState(false);
+
+  // Self-service password change state
+  const [isPasswordSectionOpen, setIsPasswordSectionOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Dynamic fetch of all registered drivers from Supabase SSOT
   useEffect(() => {
@@ -248,6 +258,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setPhoneError(false);
       setPlateError(false);
       setValidationMsg(null);
+      setIsPasswordSectionOpen(false);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowPasswords(false);
+      setPasswordFeedback(null);
 
       const isInitialOrOnboarding = isOnboarding || (!profile.driverName && !profile.vehicleNo);
       if (isInitialOrOnboarding) {
@@ -937,9 +953,156 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               )}
             </button>
           </div>
+        </form>
 
-          {!isOnboarding && (
-            <div className="pt-2 border-t border-slate-100 flex justify-end">
+        {!isOnboarding && (
+          <div className="px-4 sm:px-5 pb-5 space-y-3">
+            {isPasswordSectionOpen && (
+              <div className="rounded-2xl bg-white border border-slate-100/90 shadow-[0_3px_12px_rgba(15,23,42,0.04)] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-slate-800 text-xs font-extrabold">
+                    <KeyRound className="w-3.5 h-3.5 text-[#1E60F3]" />
+                    <span>비밀번호 변경</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPasswords((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{showPasswords ? '숨기기' : '보기'}</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <input
+                    type={showPasswords ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => {
+                      setCurrentPassword(e.target.value);
+                      setPasswordFeedback(null);
+                    }}
+                    placeholder="현재 비밀번호"
+                    className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1E60F3] focus:bg-white transition-all"
+                  />
+                  <input
+                    type={showPasswords ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => {
+                      setNewPassword(e.target.value);
+                      setPasswordFeedback(null);
+                    }}
+                    placeholder={`새 비밀번호 (${MIN_PASSWORD_LENGTH}자 이상)`}
+                    className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1E60F3] focus:bg-white transition-all"
+                  />
+                  <input
+                    type={showPasswords ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      setPasswordFeedback(null);
+                    }}
+                    placeholder="새 비밀번호 확인"
+                    className="w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1E60F3] focus:bg-white transition-all"
+                  />
+                </div>
+
+                {passwordFeedback && (
+                  <p
+                    role="status"
+                    className={`rounded-xl px-3 py-2 text-xs font-semibold ${
+                      passwordFeedback.type === 'success'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                        : 'bg-rose-50 text-rose-600 border border-rose-100'
+                    }`}
+                  >
+                    {passwordFeedback.text}
+                  </p>
+                )}
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={isChangingPassword}
+                    onClick={() => {
+                      setIsPasswordSectionOpen(false);
+                      setPasswordFeedback(null);
+                    }}
+                    className="px-3.5 h-10 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    닫기
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isChangingPassword}
+                    onClick={async () => {
+                      haptics.selection();
+                      if (!currentPassword) {
+                        setPasswordFeedback({ type: 'error', text: '현재 비밀번호를 입력해 주세요.' });
+                        return;
+                      }
+                      const check = validateNewPassword(newPassword, { currentPassword, confirmPassword });
+                      if (!check.ok) {
+                        setPasswordFeedback({ type: 'error', text: check.error });
+                        return;
+                      }
+                      setIsChangingPassword(true);
+                      setPasswordFeedback(null);
+                      try {
+                        const res = await fetch('/api/auth/password', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          credentials: 'include',
+                          body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok || !data.ok) {
+                          haptics.errorAlert();
+                          setPasswordFeedback({
+                            type: 'error',
+                            text: data.error || '비밀번호를 변경하지 못했습니다.',
+                          });
+                          return;
+                        }
+                        haptics.success();
+                        setCurrentPassword('');
+                        setNewPassword('');
+                        setConfirmPassword('');
+                        setPasswordFeedback({
+                          type: 'success',
+                          text: '비밀번호가 변경되었습니다. 다음 로그인부터 새 비밀번호를 사용해 주세요.',
+                        });
+                      } catch {
+                        haptics.errorAlert();
+                        setPasswordFeedback({ type: 'error', text: '네트워크 오류로 비밀번호를 변경하지 못했습니다.' });
+                      } finally {
+                        setIsChangingPassword(false);
+                      }
+                    }}
+                    className="flex-1 h-10 rounded-xl bg-[#1E60F3] hover:bg-[#1650D6] text-white text-xs font-extrabold shadow-[0_4px_12px_rgba(30,96,243,0.24)] transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    {isChangingPassword ? '변경 중...' : '비밀번호 변경 저장'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.lightTap();
+                  setIsPasswordSectionOpen((v) => !v);
+                  setPasswordFeedback(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[#1E60F3]" />
+                <span>{isPasswordSectionOpen ? '비밀번호 변경 접기' : '비밀번호 변경'}</span>
+              </button>
               <button
                 type="button"
                 onClick={async () => {
@@ -954,8 +1117,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <span>로그아웃</span>
               </button>
             </div>
-          )}
-        </form>
+          </div>
+        )}
       </div>
     </div>
   );
