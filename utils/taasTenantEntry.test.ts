@@ -29,9 +29,14 @@ test('same domain brand and verified membership must match, admin/driver use exi
 });
 test('existing login presentation reused, candidate has no legacy QA or role controls and no active submission',()=>{
  const legacy=renderToStaticMarkup(createElement(LoginForm));
- assert.match(legacy,/VIP LIMOUSINE KOREA/);assert.doesNotMatch(legacy,/빠른 선택 로그인|123456789/);assert.match(legacy,/본사 관리자 로그인/);
+ assert.match(legacy,/VIP LIMOUSINE KOREA/);assert.doesNotMatch(legacy,/빠른 선택 로그인|123456789/);assert.doesNotMatch(legacy,/본사 관리자 로그인|인증 앱 번호|one-time-code/);
+ assert.match(legacy,/기사 로그인/);
+ const hq=renderToStaticMarkup(createElement(LoginForm,{initialPortal:'hq'}));
+ assert.match(hq,/본사 관리자 로그인/);assert.doesNotMatch(hq,/기사 로그인|인증 앱 번호|one-time-code/);
  const legacyDev=renderToStaticMarkup(createElement(LoginForm,{allowDevQuickLogin:true}));
- assert.match(legacyDev,/빠른 선택 로그인/);assert.doesNotMatch(legacyDev,/123456789/);
+ assert.match(legacyDev,/빠른 선택 로그인|기사 바로 로그인/);assert.doesNotMatch(legacyDev,/123456789|관리자 바로 로그인/);
+ const hqDev=renderToStaticMarkup(createElement(LoginForm,{initialPortal:'hq',allowDevQuickLogin:true}));
+ assert.match(hqDev,/관리자 바로 로그인/);assert.doesNotMatch(hqDev,/기사 바로 로그인/);
  const candidate=renderToStaticMarkup(createElement(TenantPresentationProvider,{brand:tenantPresentation(brand),children:createElement(LoginForm)}));
  assert.match(candidate,/Chauffeur fixture/);assert.match(candidate,/Chauffeur Cockpit fixture/);
  assert.match(candidate,/계정 이메일/);assert.match(candidate,/비밀번호/);assert.match(candidate,/업체 로그인 연동 준비 중/);
