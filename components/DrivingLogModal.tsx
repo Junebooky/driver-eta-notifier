@@ -23,6 +23,8 @@ import {
   Sparkles,
   RotateCcw,
   NotebookPen,
+  Camera,
+  Loader2,
 } from 'lucide-react';
 import { DriverProfile } from '@/types';
 import { CustodyMileageLink } from './CustodyMileageLink';
@@ -51,6 +53,7 @@ import { REPORT_SERVICE_TYPES, type ReportServiceType } from '@/utils/reportServ
 import { useTenantPresentation } from '@/components/taas/TenantPresentation';
 import {
   buildQuickStageStop,
+  compressImageFileToDataUrl,
   extractLatestReviewReason,
   formatCurrentKstHHmm,
   normalizePlateKey,
@@ -465,6 +468,52 @@ const DrivingLogModalContent: React.FC<{
   const [tempStartKm, setTempStartKm] = useState(logData.startKm);
   const [tempEndKm, setTempEndKm] = useState(logData.endKm);
   const [mileageError, setMileageError] = useState<string | null>(null);
+  const [ocrTarget, setOcrTarget] = useState<'start' | 'end' | null>(null);
+  const [ocrFeedback, setOcrFeedback] = useState<string | null>(null);
+  const startOcrInputRef = useRef<HTMLInputElement>(null);
+  const endOcrInputRef = useRef<HTMLInputElement>(null);
+
+  const handleDashboardPhotoOcr = async (target: 'start' | 'end', file?: File | null) => {
+    if (!file) return;
+    setOcrTarget(target);
+    setOcrFeedback(null);
+    setMileageError(null);
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file);
+      const res = await fetch('/api/inspect-dashboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          image: dataUrl,
+          carModel: driverProfile.carModel || '',
+          vehicleNo: effectiveCarNumber || driverProfile.vehicleNo || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMileageError(data.error || '계기판 사진 분석에 실패했습니다. 직접 입력해 주세요.');
+        return;
+      }
+      if (typeof data.totalKm === 'number' && data.totalKm > 0) {
+        const formatted = formatOdometer(String(Math.round(data.totalKm)));
+        if (target === 'start') setTempStartKm(formatted);
+        else setTempEndKm(formatted);
+        haptics.success();
+        setOcrFeedback(
+          `${target === 'start' ? '출발' : '복귀'} 계기판 ${formatted} km 자동 인식됨 — 확인 후 적용해 주세요.`
+        );
+      } else {
+        setMileageError('사진에서 주행거리 숫자를 인식하지 못했습니다. 숫자가 선명하게 나오도록 다시 촬영하거나 직접 입력해 주세요.');
+      }
+    } catch {
+      setMileageError('네트워크 오류로 계기판 인식에 실패했습니다. 직접 입력해 주세요.');
+    } finally {
+      setOcrTarget(null);
+      if (startOcrInputRef.current) startOcrInputRef.current.value = '';
+      if (endOcrInputRef.current) endOcrInputRef.current.value = '';
+    }
+  };
 
   // Stop add/edit state
   const [isAddStopOpen, setIsAddStopOpen] = useState(false);
@@ -1234,6 +1283,7 @@ const DrivingLogModalContent: React.FC<{
                 setTempStartKm(formatOdometer(logData.startKm));
                 setTempEndKm(formatOdometer(logData.endKm));
                 setMileageError(null);
+                setOcrFeedback(null);
                 setIsEditingMileage(true);
               }}
               className="w-full bg-white hover:bg-[#FBFDFF] border border-slate-100/90 hover:border-blue-200 shadow-[0_3px_14px_rgba(15,23,42,0.05)] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-all group"
@@ -1818,12 +1868,48 @@ const DrivingLogModalContent: React.FC<{
               </button>
             </div>
 
+            {/* Hidden native camera file inputs for dashboard odometer OCR */}
+            <input
+              ref={startOcrInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => void handleDashboardPhotoOcr('start', e.target.files?.[0])}
+            />
+            <input
+              ref={endOcrInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => void handleDashboardPhotoOcr('end', e.target.files?.[0])}
+            />
+
             {/* Volumetric White Inputs */}
             <div className="space-y-4">
               <div>
-                <label className="block text-xs sm:text-[13px] font-bold text-slate-600 mb-2">
-                  출발 계기판 (km)
-                </label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-xs sm:text-[13px] font-bold text-slate-600">
+                    출발 계기판 (km)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={ocrTarget !== null}
+                    onClick={() => {
+                      haptics.selection();
+                      startOcrInputRef.current?.click();
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EEF4FF] text-[#1E60F3] hover:bg-blue-100/80 text-[11px] font-extrabold transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {ocrTarget === 'start' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="w-3.5 h-3.5" />
+                    )}
+                    <span>{ocrTarget === 'start' ? '인식 중...' : '계기판 촬영'}</span>
+                  </button>
+                </div>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -1835,9 +1921,27 @@ const DrivingLogModalContent: React.FC<{
               </div>
 
               <div>
-                <label className="block text-xs sm:text-[13px] font-bold text-slate-600 mb-2">
-                  복귀 계기판 (km)
-                </label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-xs sm:text-[13px] font-bold text-slate-600">
+                    복귀 계기판 (km)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={ocrTarget !== null}
+                    onClick={() => {
+                      haptics.selection();
+                      endOcrInputRef.current?.click();
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EEF4FF] text-[#1E60F3] hover:bg-blue-100/80 text-[11px] font-extrabold transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {ocrTarget === 'end' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="w-3.5 h-3.5" />
+                    )}
+                    <span>{ocrTarget === 'end' ? '인식 중...' : '계기판 촬영'}</span>
+                  </button>
+                </div>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -1847,6 +1951,13 @@ const DrivingLogModalContent: React.FC<{
                   className="w-full h-12 sm:h-13 px-4 bg-white border border-slate-100/90 shadow-[0_3px_12px_rgba(15,23,42,0.04)] rounded-2xl text-base sm:text-lg font-extrabold text-slate-900 placeholder:font-semibold placeholder:text-slate-400 focus:outline-none focus:border-[#1E60F3] focus:ring-2 focus:ring-[#1E60F3]/10 transition-all tabular-nums"
                 />
               </div>
+
+              {ocrFeedback && (
+                <div className="flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 px-3 py-2 rounded-xl border border-emerald-100 font-semibold">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{ocrFeedback}</span>
+                </div>
+              )}
 
               {mileageError && (
                 <div className="flex items-center gap-1.5 text-xs text-red-600 bg-red-50 px-3 py-2 rounded-xl border border-red-100">

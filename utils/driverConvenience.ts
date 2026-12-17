@@ -148,3 +148,84 @@ export function extractLatestReviewReason(params: {
   );
   return String(latest?.message || '').trim();
 }
+
+export interface VipGuestPhraseCard {
+  id: string;
+  koTitle: string;
+  enText: string;
+  koSub: string;
+}
+
+export const VIP_GUEST_PHRASE_CARDS: readonly VipGuestPhraseCard[] = [
+  {
+    id: 'welcome',
+    koTitle: '환영 · 짐 도움',
+    enText: 'Welcome to Korea.\nMay I assist you with your luggage?',
+    koSub: '한국에 오신 것을 환영합니다. 짐을 도와드릴까요?',
+  },
+  {
+    id: 'curb',
+    koTitle: '차량 이동 안내',
+    enText: 'Please wait a moment here.\nI will bring the vehicle right to the entrance.',
+    koSub: '잠시 여기서 기다려 주세요. 차량을 바로 입구 앞으로 가져오겠습니다.',
+  },
+  {
+    id: 'depart',
+    koTitle: '출발 · 편의 안내',
+    enText: 'We are ready to depart.\nPlease let me know if you need anything.',
+    koSub: '출발 준비되었습니다. 필요하신 점이 있으면 편하게 말씀해 주세요.',
+  },
+  {
+    id: 'temp',
+    koTitle: '실내 온도 문의',
+    enText: 'Is the cabin temperature comfortable for you?',
+    koSub: '차량 실내 온도는 괜찮으신가요?',
+  },
+] as const;
+
+/**
+ * Formats a VIP nameboard display string from honorific and guest name.
+ */
+export function formatVipNameboardText(guestName: string, honorific?: string): string {
+  const cleanName = guestName.trim();
+  if (!cleanName) return 'VIP GUEST';
+  const cleanHonorific = (honorific || '').trim();
+  if (!cleanHonorific) return cleanName;
+  if (cleanName.toLowerCase().startsWith(cleanHonorific.toLowerCase())) return cleanName;
+  return `${cleanHonorific} ${cleanName}`;
+}
+
+/**
+ * Compresses a browser File into a compact JPEG data URL (max 1200px) for fast dashboard OCR.
+ */
+export async function compressImageFileToDataUrl(file: File, maxDim = 1200, quality = 0.78): Promise<string> {
+  const rawUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('이미지를 읽지 못했습니다.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (typeof window === 'undefined' || typeof Image === 'undefined') return rawUrl;
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(rawUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = () => resolve(rawUrl);
+    img.src = rawUrl;
+  });
+}

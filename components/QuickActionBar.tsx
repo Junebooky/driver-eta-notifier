@@ -10,6 +10,8 @@ import {
   Eye,
   MapPinPlus,
   BookOpen,
+  Sparkles,
+  ChevronRight,
 } from 'lucide-react';
 import { haptics } from '@/utils/haptics';
 
@@ -24,6 +26,7 @@ interface QuickActionBarProps {
   onOpenFlightModal?: () => void;
   onOpenRoadviewModal?: () => void;
   onOpenFieldKnowledgeModal?: () => void;
+  onOpenNameboardModal?: () => void;
 }
 
 export const QuickActionBar: React.FC<QuickActionBarProps> = ({
@@ -36,6 +39,7 @@ export const QuickActionBar: React.FC<QuickActionBarProps> = ({
   onOpenFlightModal,
   onOpenRoadviewModal,
   onOpenFieldKnowledgeModal,
+  onOpenNameboardModal,
 }) => {
   const circleClass =
     'w-14 h-14 sm:w-15 sm:h-15 rounded-[20px] bg-[#F4F6FA] border border-transparent flex items-center justify-center text-[#1E293B] hover:bg-white hover:border-slate-100/80 hover:text-[#1E60F3] hover:shadow-[0_10px_24px_rgba(30,96,243,0.14),0_2px_8px_rgba(15,23,42,0.06)] hover:-translate-y-0.5 active:scale-95 transition-all duration-200 group-hover:bg-white group-hover:border-slate-100/80 group-hover:text-[#1E60F3] group-hover:shadow-[0_10px_24px_rgba(30,96,243,0.14),0_2px_8px_rgba(15,23,42,0.06)] group-hover:-translate-y-0.5';
@@ -256,6 +260,28 @@ export const QuickActionBar: React.FC<QuickActionBarProps> = ({
             </span>
           </div>
         </div>
+
+        {/* Sleek Full-Width VIP Nameboard & Foreign Guest Card Strip */}
+        {onOpenNameboardModal && (
+          <button
+            type="button"
+            onClick={() => {
+              haptics.lightTap();
+              onOpenNameboardModal();
+            }}
+            className="w-full rounded-2xl bg-[#F4F6FA] hover:bg-[#EEF4FF] border border-transparent hover:border-blue-100 px-3.5 py-2.5 flex items-center justify-between gap-2 transition-all active:scale-[0.99] cursor-pointer group"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-xl bg-white text-[#1E60F3] flex items-center justify-center shadow-2xs shrink-0">
+                <Sparkles className="w-3.5 h-3.5" />
+              </div>
+              <span className="text-xs font-extrabold text-slate-800 group-hover:text-[#1E60F3] truncate">
+                VIP 공항 피켓 · 영문 안내 카드
+              </span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#1E60F3] shrink-0" />
+          </button>
+        )}
       </div>
     </div>
   );

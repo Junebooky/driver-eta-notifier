@@ -25,6 +25,7 @@ import { DrivingLogModal } from '@/components/DrivingLogModal';
 import { ExpenseModal } from '@/components/ExpenseModal';
 import { FieldTipModal } from '@/components/FieldTipModal';
 import { DriverFieldKnowledgeModal } from '@/components/knowledge/DriverFieldKnowledgeModal';
+import { VipNameboardModal } from '@/components/VipNameboardModal';
 import { useSharedFieldKnowledge } from '@/hooks/useSharedFieldKnowledge';
 import { matchFieldKnowledgeForPlace } from '@/utils/driverConvenience';
 import { BookOpen, ChevronRight } from 'lucide-react';
@@ -137,6 +138,7 @@ export default function DriverCockpit() {
   // Field Knowledge (현장 지식) Read-Only Driver Modal State
   const [isFieldKnowledgeOpen, setIsFieldKnowledgeOpen] = useState(false);
   const [fieldKnowledgeInitialPlace, setFieldKnowledgeInitialPlace] = useState<string | undefined>(undefined);
+  const [isNameboardOpen, setIsNameboardOpen] = useState(false);
   const { items: sharedFieldKnowledge } = useSharedFieldKnowledge(true);
 
   // Scroll-direction hide/show state for top Header & bottom DriverBottomNav
@@ -1793,6 +1795,7 @@ export default function DriverCockpit() {
                 setFieldKnowledgeInitialPlace(undefined);
                 setIsFieldKnowledgeOpen(true);
               }}
+              onOpenNameboardModal={() => setIsNameboardOpen(true)}
             />
 
             {/* 3. Route Estimation & ETA Status (Strictly Real-time TMAP) */}
@@ -2132,6 +2135,14 @@ export default function DriverCockpit() {
           setFieldKnowledgeInitialPlace(undefined);
         }}
         initialPlaceName={fieldKnowledgeInitialPlace}
+      />
+
+      {/* VIP Airport Nameboard & English Guest Card Modal */}
+      <VipNameboardModal
+        isOpen={isNameboardOpen}
+        onClose={() => setIsNameboardOpen(false)}
+        defaultGuestName={profile.passengerName || ''}
+        brandTitle={brand?.displayName || 'VIP LIMOUSINE KOREA'}
       />
 
       {/* Schedule Card Navigation Driving Log Confirmation Modal */}

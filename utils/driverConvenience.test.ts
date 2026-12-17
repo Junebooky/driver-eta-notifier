@@ -6,8 +6,10 @@ import {
   buildQuickStageStop,
   extractLatestReviewReason,
   formatCurrentKstHHmm,
+  formatVipNameboardText,
   matchFieldKnowledgeForPlace,
   normalizePlateKey,
+  VIP_GUEST_PHRASE_CARDS,
 } from './driverConvenience';
 import type { FieldKnowledgeItem } from '@/types/fieldKnowledge';
 
@@ -117,4 +119,20 @@ test('Vehicle-scoped odometer lookup and driver convenience UI contracts', () =>
   const cockpitSrc = fs.readFileSync(path.join(root, 'components/DriverCockpit.tsx'), 'utf8');
   assert.match(cockpitSrc, /matchedDestinationKnowledge/);
   assert.match(cockpitSrc, /initialPlaceName=\{fieldKnowledgeInitialPlace\}/);
+  assert.match(cockpitSrc, /<VipNameboardModal/);
+
+  assert.match(modalSrc, /\/api\/inspect-dashboard/);
+  assert.match(modalSrc, /계기판 촬영/);
+});
+
+test('VIP Nameboard formatting and English phrase cards', () => {
+  assert.equal(formatVipNameboardText('John Smith', 'Mr.'), 'Mr. John Smith');
+  assert.equal(formatVipNameboardText('Mr. John Smith', 'Mr.'), 'Mr. John Smith');
+  assert.equal(formatVipNameboardText('Balenciaga', ''), 'Balenciaga');
+  assert.equal(formatVipNameboardText('   ', 'Mr.'), 'VIP GUEST');
+  assert.ok(VIP_GUEST_PHRASE_CARDS.length >= 4);
+  for (const card of VIP_GUEST_PHRASE_CARDS) {
+    assert.ok(card.enText.trim().length > 10);
+    assert.ok(card.koSub.trim().length > 5);
+  }
 });
