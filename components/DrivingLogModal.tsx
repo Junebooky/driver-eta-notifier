@@ -57,6 +57,9 @@ import {
   extractLatestReviewReason,
   formatCurrentKstHHmm,
   normalizePlateKey,
+  isDrivingLogIsoDate,
+  isPriorVehicleOdometer,
+  type PriorVehicleOdometer,
   type QuickDrivingStage,
 } from '@/utils/driverConvenience';
 
@@ -117,11 +120,9 @@ const DrivingLogModalContent: React.FC<{
   const [vipServiceType, setVipServiceType] = useState<ReportServiceType>('의전');
   const [lastVipExcelSync, setLastVipExcelSync] = useState<VipExcelSyncResult | null>(null);
   const [hqReviewReason, setHqReviewReason] = useState<string>('');
-  const [lastVehicleOdometer, setLastVehicleOdometer] = useState<{
-    vehiclePlate: string;
-    endKm: number;
-    drivingDate: string;
-    shortDate: string;
+  const [lastOdometerResult, setLastOdometerResult] = useState<{
+    scope: string;
+    value: PriorVehicleOdometer;
   } | null>(null);
 
   const [fetchedAvatarUrl, setFetchedAvatarUrl] = useState<string | null>(driverProfile.avatarUrl || null);
@@ -813,13 +814,15 @@ const DrivingLogModalContent: React.FC<{
   const effectiveCarNumber = (driverProfile.carNumber || logData.carNumber || '').trim();
   const effectivePlateKey = normalizePlateKey(effectiveCarNumber);
 
-  // Vehicle-scoped last odometer lookup: strictly matches THAT exact vehicle plate
-  // so drivers who change vehicles daily never inherit another vehicle's mileage.
+  // A stale result cannot render or be applied even before the effect runs.
+  const odometerScope = JSON.stringify([effectivePlateKey, logData.rawDate]);
+  const lastVehicleOdometer = !logData.isDemoFixture && lastOdometerResult?.scope === odometerScope &&
+    isPriorVehicleOdometer(lastOdometerResult.value, effectiveCarNumber, logData.rawDate)
+    ? lastOdometerResult.value : null;
+
   useEffect(() => {
-    if (!effectivePlateKey || logData.isDemoFixture) {
-      setLastVehicleOdometer(null);
-      return;
-    }
+    setLastOdometerResult(null);
+    if (!effectivePlateKey || !isDrivingLogIsoDate(logData.rawDate) || logData.isDemoFixture) return;
     const abort = new AbortController();
     fetch(
       `/api/driving-logs?lastOdometerForPlate=${encodeURIComponent(effectiveCarNumber)}&excludeDate=${encodeURIComponent(logData.rawDate)}`,
@@ -827,15 +830,13 @@ const DrivingLogModalContent: React.FC<{
     )
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data?.ok && data.lastOdometer?.endKm > 0) {
-          setLastVehicleOdometer(data.lastOdometer);
-        } else {
-          setLastVehicleOdometer(null);
-        }
+        if (abort.signal.aborted) return;
+        setLastOdometerResult(data?.ok && isPriorVehicleOdometer(data.lastOdometer, effectiveCarNumber, logData.rawDate)
+          ? { scope: odometerScope, value: data.lastOdometer } : null);
       })
-      .catch(() => {});
+      .catch(() => { if (!abort.signal.aborted) setLastOdometerResult(null); });
     return () => abort.abort();
-  }, [effectivePlateKey, effectiveCarNumber, logData.rawDate, logData.isDemoFixture]);
+  }, [odometerScope, effectivePlateKey, effectiveCarNumber, logData.rawDate, logData.isDemoFixture]);
 
   const handleQuickDrivingStage = (stage: QuickDrivingStage) => {
     haptics.selection();
@@ -862,10 +863,12 @@ const DrivingLogModalContent: React.FC<{
   };
 
   const handleApplyVehicleLastOdometer = () => {
-    if (!lastVehicleOdometer) return;
+    if (!lastVehicleOdometer || logData.startKm) return;
     haptics.selection();
     const formattedStart = formatOdometer(String(lastVehicleOdometer.endKm));
     persistDraftState((prev) => {
+      if (prev.startKm || prev.isDemoFixture || prev.rawDate !== logData.rawDate ||
+        !isPriorVehicleOdometer(lastVehicleOdometer, driverProfile.carNumber || prev.carNumber, prev.rawDate)) return prev;
       const distance = calculateDrivingDistance(formattedStart, prev.endKm);
       return {
         ...prev,
