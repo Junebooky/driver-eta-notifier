@@ -367,7 +367,7 @@ function HqDashboardInner({ representativeMode }: { representativeMode: boolean 
           return { ok: false, error: json.error || '재알림 전송 실패' };
         }
         await fetchSharedBookings(true);
-        return { ok: true, reminderCount: json.reminderCount };
+        return { ok: true, reminderCount: json.reminderCount, pushAccepted: json.pushAccepted };
       } catch (err: any) {
         return { ok: false, error: err?.message || '네트워크 오류' };
       }

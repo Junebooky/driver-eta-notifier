@@ -823,6 +823,35 @@ export default function DriverCockpit() {
     lastScrollYRef.current = 0;
     window.scrollTo({ top: 0 });
   };
+  useEffect(()=>{
+    if(!isLoaded || !profile.driverId)return;
+    let cancelled=false;
+    async function openNotice(){
+      const hash=window.location.hash;
+      if(hash!=='#schedule' && !hash.startsWith('#log?'))return;
+      history.replaceState(history.state,'',location.pathname+location.search);
+      if(hash==='#schedule'){selectDriverTab('schedule');return;}
+      const query=new URLSearchParams(hash.slice(5));
+      const id=query.get('booking');
+      const date=query.get('date');
+      if(!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)){selectDriverTab('schedule');return;}
+      try{
+        const res=await fetch('/api/schedules?date='+date,{cache:'no-store'});
+        const result=await res.json();
+        if(cancelled)return;
+        const trip=result.schedules?.find((s:ScheduleItem)=>s.id===id && s.driver_id===profile.driverId);
+        if(!res.ok || (id && !trip)){selectDriverTab('schedule');return;}
+        setLogSchedule(trip);
+        setActiveBookingId(trip?.id);
+        setNoticeDate(date);
+        selectDriverTab('log');
+      }catch{if(!cancelled)selectDriverTab('schedule');}
+    }
+    void openNotice();
+    window.addEventListener('hashchange',openNotice);
+    return ()=>{cancelled=true;window.removeEventListener('hashchange',openNotice);};
+  },[isLoaded,profile.driverId]);
+  const [noticeDate,setNoticeDate]=useState<string>();
   const [reportMode, setReportMode] = useState<ReportMode>('DEPARTURE');
   const [activeLanguage, setActiveLanguage] = useState<'ko' | 'en'>('ko');
   const [activeDisplayedReportText, setActiveDisplayedReportText] = useState<string>('');
@@ -1953,8 +1982,8 @@ export default function DriverCockpit() {
         ) : null}
         {/* Keep the same editor mounted so switching tabs preserves unsaved input. */}
         {hasOpenedDrivingLog && <div hidden={activeTab !== 'log'} className="flex-1 bg-inherit">
-          <DrivingLogModal presentation="page" isOpen={true}
-            onClose={() => selectDriverTab('drive')} driverProfile={logProfile} bookingId={activeBookingId} initialDate={logTrip?.date}
+          <DrivingLogModal key={activeBookingId || noticeDate || 'daily'} presentation="page"  isOpen={true}
+            onClose={() => selectDriverTab('drive')} driverProfile={logProfile} bookingId={activeBookingId} initialDate={logTrip?.date || noticeDate}
             onOpenProfileModal={() => setIsProfileModalOpen(true)}
             onUpdateProfile={updateProfile}
             onOpenLocationSearch={() => { setIsSelectingForSchedule(true); setIsLocationSearchOpen(true); }}

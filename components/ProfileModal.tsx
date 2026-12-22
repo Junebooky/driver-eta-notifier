@@ -1,5 +1,6 @@
 'use client';
 
+import { DriverPushSettings } from './DriverPushSettings';
 import React, { useState, useEffect } from 'react';
 import { DriverProfile, NaviProvider } from '@/types';
 import { X, User, Car, Users, Navigation, Check, Phone, ChevronDown, LogOut, KeyRound, Eye, EyeOff } from 'lucide-react';
@@ -1090,6 +1091,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </div>
             )}
 
+            {profile.driverId && !isOnboarding && <DriverPushSettings key={profile.driverId} driver={profile.driverId} />}
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
               <button
                 type="button"

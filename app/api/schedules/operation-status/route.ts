@@ -1,3 +1,4 @@
+import { notifyDriver } from '@/lib/driverPush/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/server';
 import { encodeScheduleMeta, hydrateRawScheduleRow } from '@/lib/dispatch/scheduleServerStore';
@@ -139,6 +140,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: updateErr.message }, { status: 500 });
     }
 
+    if(status==='completed' && currentSchedule.operation_status!=='completed' &&
+       currentSchedule.org_id===auth.session.org && currentSchedule.dispatch_status==='published'){
+      await notifyDriver(auth.session.org,currentSchedule.driver_id,{kind:'complete',booking:scheduleId,date:currentSchedule.date});
+    }
     return NextResponse.json({
       ok: true,
       scheduleId,

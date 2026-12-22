@@ -1,3 +1,4 @@
+import { notifyDriver } from '@/lib/driverPush/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { remindServerSchedule } from '@/lib/dispatch/scheduleServerStore';
 import { requireHqAdmin } from '@/lib/auth/serverAuth';
@@ -34,8 +35,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const pushAccepted=auth.session && result.schedule?.org_id===auth.session.org
+      ? await notifyDriver(auth.session.org,result.schedule.driver_id,{kind:'remind',booking:scheduleId.trim()}) : 0;
     return NextResponse.json({
-      ok: true,
+      ok: true,pushAccepted,
       scheduleId: scheduleId.trim(),
       reminderCount: result.reminderCount,
       remindedAt: result.remindedAt,

@@ -28,7 +28,7 @@ interface HqDispatchAlertDrawerProps {
   alerts: UnackEscalationAlert[];
   onSendReminder: (
     scheduleId: string
-  ) => Promise<{ ok: boolean; reminderCount?: number; error?: string }>;
+  ) => Promise<{ ok: boolean; reminderCount?: number; pushAccepted?: number; error?: string }>;
   onOpenBookingDetail: (bookingId: string) => void;
   onOpenCustomerMessage: (bookingId: string, trigger?: CustomerNotificationTrigger) => void;
 }
@@ -413,7 +413,7 @@ export default function HqDispatchAlertDrawer({
           ...prev,
           [alertItem.id]: {
             ok: true,
-            text: `기사 Cockpit에 재확인 긴급 알림 전송 완료 (누적 ${res.reminderCount || alertItem.reminderCount + 1}회)`,
+            text: `재확인 요청 기록 · ${res.pushAccepted ? `푸시 ${res.pushAccepted}대 접수` : '푸시 미접수'} (누적 ${res.reminderCount || alertItem.reminderCount + 1}회)`,
           },
         }));
       } else {

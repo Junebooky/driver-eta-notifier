@@ -147,6 +147,14 @@ export async function logoutClientSession(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
 
   try {
+    if('serviceWorker' in navigator){
+      try{
+        const reg=await navigator.serviceWorker.getRegistration('/');
+        if(reg?.active?.scriptURL.endsWith('/driver-push.js')){
+          await (await reg.pushManager.getSubscription())?.unsubscribe();
+        }
+      }catch{/* Continue server logout even if the device is offline. */}
+    }
     const response = await fetch('/api/auth/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -71,6 +71,10 @@ export async function POST(req: NextRequest) {
         // Immediate local revocation also denies a copied access token before its natural expiry.
         const {error}=await supabaseAdmin.from('revoked_auth_sessions').upsert({session_id:session.sessionId,user_id:session.userId},{onConflict:'session_id'});
         if (error) return clearCookies(NextResponse.json({ok:false,error:'서버 로그아웃을 확인하지 못했습니다.'},{status:503}));
+        if(session.role==='driver' && session.driverId){
+          await supabaseAdmin.from('driver_push_subscriptions').delete().eq('organization_id',session.org)
+            .eq('driver_id',session.driverId).eq('session_id',session.sessionId);
+        }
         await supabaseAdmin.auth.admin.signOut(token!,'local');
       }
       return clearCookies(NextResponse.json({ok:true,authenticated:false}));

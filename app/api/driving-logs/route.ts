@@ -1,3 +1,4 @@
+import { notifyDriver } from '@/lib/driverPush/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { supabaseAdmin } from '@/lib/supabase/server';
@@ -898,6 +899,9 @@ export async function PUT(req: NextRequest) {
       );
     }
 
+    if((status==='보완 필요' || status==='반려') && status!==existing.status){
+      await notifyDriver(auth.session.org,updatedRow.driver_id,{kind:'review',booking:updatedRow.booking_id || undefined,date:updatedRow.driving_date});
+    }
     let finalRow = updatedRow;
     let vipExcelSync: VipExcelSyncMeta | undefined;
     const existingSyncStatus = finalRow.meta?.vipExcelSync?.status;

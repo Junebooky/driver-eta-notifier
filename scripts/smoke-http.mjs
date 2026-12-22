@@ -10,7 +10,7 @@ const driverId='a0000000-0000-4000-8000-000000000001';
 const deviceSecret=randomBytes(32).toString('base64url'),deviceHash=createHash('sha256').update(deviceSecret).digest('hex');let deviceRevoked=false;
 const revoked=new Set(),sessions=new Map(),refreshes=new Map(),attempts=new Map();
 const vehicleId='a0000000-0000-4000-8000-000000000009';
-let driverTrip, draftRow, draftWrites=0;
+let subscription,driverTrip, draftRow, draftWrites=0;
 const fixtureDriver={id:driverId,driver_name:'격리 테스트 기사',vehicle_no:'테스트호차',car_number:'테스트번호',driver_meta:{status:'active'}};
 function issue(role,oldSession,ttl=3600){
  const representative=role==='representative',hq=role==='hq_admin'||representative;
@@ -55,6 +55,12 @@ const provider=createServer(async(req,res)=>{
   const session=sessions.get(body.p_session_id);return json(200,Boolean(session&&session.user.id===body.p_user_id&&!revoked.has(body.p_session_id)));
  }
  if(url.pathname==='/rest/v1/revoked_auth_sessions'&&req.method==='POST'){revoked.add(body.session_id);return json(201,[]);}
+ if(url.pathname==='/rest/v1/driver_push_subscriptions'){
+  if(req.method==='POST'){subscription=body;return json(201,[]);}
+  if(req.method==='DELETE' && url.searchParams.get('driver_id')==='eq.'+driverId &&
+    url.searchParams.get('session_id')==='eq.'+subscription?.session_id)subscription=undefined;
+  return json(200,subscription?[subscription]:[]);
+ }
  if(url.pathname==='/rest/v1/driving_logs'){
   if(req.method==='GET')return json(200,draftRow?[draftRow]:[]);
   if(req.method==='PATCH' && (url.searchParams.get('status')!=='eq.draft' ||
@@ -75,7 +81,7 @@ const provider=createServer(async(req,res)=>{
 });
 await new Promise((resolve,reject)=>{provider.once('error',reject);provider.listen(providerPort,'127.0.0.1',resolve);});
 const server=spawn(process.execPath,['node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p',port],{
- stdio:['ignore','pipe','pipe'],env:{...process.env,NODE_ENV:'production',DEV_AUTH_ENABLED:'true',COCKPIT_AUTH_SECRET:randomBytes(32).toString('hex'),
+ stdio:['ignore','pipe','pipe'],env:{...process.env,DRIVER_VAPID_PUBLIC_KEY:'fixture-public',DRIVER_VAPID_PRIVATE_KEY:'fixture-private',NODE_ENV:'production',DEV_AUTH_ENABLED:'true',COCKPIT_AUTH_SECRET:randomBytes(32).toString('hex'),
  SUPABASE_URL:`http://127.0.0.1:${providerPort}`,SUPABASE_ANON_KEY:'isolated-anon-key',SUPABASE_SERVICE_ROLE_KEY:'isolated-service-key',GEMINI_API_KEY:''},
 });
 let logs='';server.stdout.on('data',x=>logs+=x);server.stderr.on('data',x=>logs+=x);
@@ -180,6 +186,19 @@ try{
  assert.equal((await fetch(base+'/api/hq/report-workbook?download=1',{headers:{cookie:driverCookie}})).status,403);
  assert.equal((await fetch(base+'/api/driver-reports?driverId=b0000000-0000-4000-8000-000000000002',{headers:{cookie:driverCookie}})).status,403);
  assert.equal((await fetch(base+'/driver/reports',{headers:{cookie:driverCookie}})).status,200);
+ const pushPath='/api/driver/push';
+ assert.equal((await fetch(base+pushPath,{headers:{cookie}})).status,403);
+ const pushInfo=await (await fetch(base+pushPath,{headers:{cookie:driverCookie}})).json();
+ assert.equal(pushInfo.key,'fixture-public');
+ assert.equal(JSON.stringify(pushInfo).includes('fixture-private'),false);
+ const subscriptionBody={action:'subscribe',endpoint:'https://fcm.googleapis.com/fcm/send/fixture',
+   driverId:randomUUID(),keys:{auth:randomBytes(16).toString('base64url'),p256dh:Buffer.concat([Buffer.from([4]),randomBytes(64)]).toString('base64url')}};
+ assert.equal((await post(pushPath,subscriptionBody,driverCookie,{origin:'https://other.invalid'})).status,403);
+ assert.equal((await post(pushPath,{...subscriptionBody,endpoint:'https://other.invalid/'},driverCookie,{origin:base})).status,400);
+ assert.equal((await post(pushPath,subscriptionBody,driverCookie,{origin:base})).status,200);
+ assert.equal(subscription.driver_id,driverId);
+ assert.equal(subscription.subscription.driverId,undefined);
+ console.log('PASS driver push ownership, public config, origin and endpoint policy');
  const trip={driver_id:driverId,vehicle_id:vehicleId,customer_name:'테스트',date:'2026-12-23',end_date:'2026-12-23',
   pickup_time:'09:00',end_time:'19:00',origin_name:'출발',origin_lat:37,origin_lng:127,destination_name:'도착',destination_lat:38,destination_lng:127};
  const headers={origin:base,'idempotency-key':'isolated-registration'};
@@ -233,6 +252,7 @@ try{
  const own=await(await fetch(base+'/api/driver?vehicle_no=another-driver',{headers:{cookie:driverCookie}})).json();assert.equal(own.driver.id,driverId);
  assert.equal((await fetch(base+`/api/hq/drivers/${driverId}`,{headers:{cookie:driverCookie}})).status,403);
  assert.equal((await post('/api/auth/session',{action:'logout'},driverCookie)).status,200);
+ assert.equal(subscription,undefined);
  assert.equal((await fetch(base+'/api/driver',{headers:{cookie:driverCookie}})).status,401);
  assert.equal((await fetch(base+'/api/auth/session',{headers:{cookie:driverCookie}})).status,401);
  const deviceCookie='cockpit_session=cockpit_d1.'+deviceSecret;
