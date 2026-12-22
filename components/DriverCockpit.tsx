@@ -2,6 +2,8 @@
 import { DriverSyncStatus } from './DriverSyncStatus';
 import { useTenantPresentation } from '@/components/taas/TenantPresentation';
 
+import { pendingWrites } from '@/utils/driverOutbox';
+import { asOf, loadDriverTrips } from '@/utils/driverTripSnapshot';
 import { getKstTodayDateStr } from '@/utils/dispatchConflictDetector';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
@@ -787,28 +789,43 @@ export default function DriverCockpit() {
     };
   }, [isLoaded, activeTab, isAddModalOpen, isLocationSearchOpen, refreshDriverEvents]);
   useEffect(()=>{
-    if(!profile.driverId || activeTab!=='drive')return;
-    let active=true, busy=false;
+    const driver=profile.driverId;
+    if(!driver || activeTab!=='drive')return;
+    let active=true,seq=0;
     const refresh=async()=>{
-      if(document.hidden||busy)return;
-      busy=true;
-      try {
-        const date=getKstTodayDateStr();
-        const res=await fetch('/api/schedules?date='+date,{cache:'no-store'});
-        if(!res.ok)throw Error();
-        const data=await res.json();
-        if(!active)return;
-        const rows:ScheduleItem[]=data.schedules.filter((s:ScheduleItem)=>s.driver_id===profile.driverId&&s.status!=='cancelled'&&s.status!=='completed');
-        setTodayTrips(rows);
-        setHomeSync(rows.length?'오늘 일정 '+rows.length+'건':'오늘 남은 일정 없음');
-      }catch{if(active){setTodayTrips([]);setHomeSync('일정 확인 필요');}}
-      finally{busy=false;}
+      if(document.hidden)return;
+      const request=++seq;
+      const data=await loadDriverTrips(driver,getKstTodayDateStr());
+      if(!active || request!==seq)return;
+      const finished=new Set<string>();
+      try{
+        const pending=pendingWrites(driver);
+        for(const item of pending){
+          if(item.kind!=='operation' || item.body.status!=='completed')continue;
+          const body=item.body;
+          if(!pending.some(p=>p.kind==='operation' && p.body.scheduleId===body.scheduleId && p.blocked))
+            finished.add(body.scheduleId+'/'+body.version);
+        }
+      }catch{/* Keep the verified schedule visible when device storage is unavailable. */}
+      const rows=(data?.rows || []).filter(s=>s.status!=='cancelled' && s.status!=='completed' &&
+        !finished.has(s.id+'/'+(s.version || 1)));
+      setTodayTrips(rows);
+      const title=rows.length?'오늘 일정 '+rows.length+'건':'오늘 남은 일정 없음';
+      setHomeSync(!data?'일정 확인 필요':data.stale?`${title} · ${asOf(data.at)} 기준`:title);
     };
     void refresh();
     const timer=setInterval(refresh,30000);
     document.addEventListener('visibilitychange',refresh);
     window.addEventListener('online',refresh);
-    return ()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh);};
+    window.addEventListener('offline',refresh);
+    window.addEventListener('vip_hq_schedules_updated',refresh);
+    return ()=>{
+      active=false;clearInterval(timer);
+      document.removeEventListener('visibilitychange',refresh);
+      window.removeEventListener('online',refresh);
+      window.removeEventListener('offline',refresh);
+      window.removeEventListener('vip_hq_schedules_updated',refresh);
+    };
   },[activeTab,profile.driverId]);
   const selectDriverTab = (tab: DriverTab) => {
     haptics.lightTap();

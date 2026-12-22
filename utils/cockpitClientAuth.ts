@@ -1,3 +1,4 @@
+import {clearTrips} from './driverTripSnapshot';
 import {clearChatDrafts} from './reportChatDraft';
 /**
  * Client-side authentication and session management helper.
@@ -89,6 +90,7 @@ export async function ensureClientAuth(
  * Clears client state and session caches.
  */
 export function purgeLocalCaches() {
+  clearTrips();
   generation++;
   sessionCheck=null;
   sessionCache = null;

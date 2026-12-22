@@ -76,6 +76,14 @@ const provider=createServer(async(req,res)=>{
   driverTrip=body.p_items[0].row;
   return json(200,[driverTrip]);
  }
+ if(url.pathname==='/rest/v1/schedules' && req.method==='PATCH'){
+  if(!driverTrip || url.searchParams.get('driver_id')!=='eq.'+driverId ||
+    url.searchParams.get('org_id')!=='eq.vip_limousine_korea' ||
+    url.searchParams.get('operation_status')!==(driverTrip.operation_status?'eq.'+driverTrip.operation_status:'is.null'))
+      return json(200,[]);
+  Object.assign(driverTrip,body);
+  return json(200,[{id:driverTrip.id}]);
+ }
  if(url.pathname==='/rest/v1/schedules')return json(200,driverTrip?[driverTrip]:[]);
  json(500,{message:'Unexpected fixture request: '+url.pathname});
 });
@@ -215,6 +223,23 @@ try{
   assert.equal(view.isAcknowledged,true);
  }
  console.log('PASS driver-created trip visible to owner and HQ');
+ const phase={driverId,scheduleId:saved.id,version:saved.version,status:'arrived_pickup',from:'ready',queuedAt:Date.now()-120000,superseded:true};
+ const phaseId=randomUUID();
+ const changePhase=(payload,session=driverCookie,key=phaseId)=>post('/api/schedules/operation-status',payload,session,
+    {origin:base,'x-driver-queue':'1','idempotency-key':key});
+ assert.equal((await changePhase(phase,cookie)).status,403);
+ assert.equal((await changePhase({...phase,driverId:randomUUID()})).status,403);
+ assert.equal((await changePhase({...phase,version:phase.version+1})).status,409);
+ const arrived=await changePhase(phase);
+ assert.equal(arrived.status,200,await arrived.clone().text());
+ assert.equal(driverTrip.operation_history.at(-1).timestamp,new Date(phase.queuedAt).toISOString());
+ assert.ok(!driverTrip.schedule_meta.pendingCustomerTrigger);
+ assert.equal((await changePhase({...phase,status:'in_transit'},driverCookie,randomUUID())).status,409);
+ assert.equal((await changePhase({...phase,from:'arrived_pickup',status:'boarded'},driverCookie,randomUUID())).status,200);
+ assert.equal((await (await changePhase(phase)).json()).replayed,true);
+ assert.equal(driverTrip.operation_status,'boarded');
+ assert.equal(driverTrip.operation_history.length,2);
+ console.log('PASS queued operations: identity, version, original event time, ordering and replay');
  const draft={driverId,drivingDate:trip.date,notes:'메모',status:'draft',stops:[],queuedAt:Date.now()};
  const queuedHeaders={'x-driver-queue':'1','idempotency-key':randomUUID(),origin:base};
  const saveDraft=(body,session=driverCookie)=>post('/api/driving-logs',body,session,queuedHeaders);

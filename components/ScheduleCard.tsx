@@ -1,5 +1,7 @@
 'use client';
 
+import { stage, sendWrite } from '@/utils/driverOutbox';
+import { transitions, type Phase } from '@/utils/driverOperations';
 import React from 'react';
 import { ScheduleItem } from '@/data/ferrariSchedules';
 import { Navigation, Clock, User, Plane, FileText, ChevronRight, Pencil, Check, AlertTriangle, Phone } from 'lucide-react';
@@ -13,6 +15,7 @@ import { scheduleToEventRoute, getEventRouteLegs } from '@/utils/driverEventFavo
 import { parseDriverFlightEntries } from '@/utils/driverFlightNumbers';
 
 interface ScheduleCardProps {
+  pendingPhase?:'waiting'|'blocked';
   item: ScheduleItem;
   onNavigate: (item: ScheduleItem) => void;
   onPredict: (item: ScheduleItem) => void;
@@ -26,7 +29,7 @@ interface ScheduleCardProps {
 }
 
 export const ScheduleCard: React.FC<ScheduleCardProps> = ({
-  item,
+  item, pendingPhase,
   onNavigate,
   onPredict,
   onNavigateLeg,
@@ -36,9 +39,7 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
   onOpenLog, onEdit,
   onAcknowledge,
 }) => {
-  const [operationOverride, setOperationOverride] = React.useState<{ id: string; status: string; sourceStatus: typeof item.operation_status } | null>(null);
-  const currentOpStatus = operationOverride?.id === item.id && operationOverride.sourceStatus === item.operation_status
-    ? operationOverride.status : item.operation_status || 'ready';
+  const currentOpStatus=item.operation_status || 'ready';
   const [isUpdatingOp, setIsUpdatingOp] = React.useState(false);
   const [operationError, setOperationError] = React.useState<string | null>(null);
 
@@ -47,28 +48,17 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
     setOperationError(null);
     haptics.selection();
     try {
-      const res = await fetch('/api/schedules/operation-status', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          scheduleId: item.id,
-          status: nextStatus,
-          changedBy: item.driver_name || '기사님',
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        setOperationOverride({ id: item.id, status: nextStatus, sourceStatus: item.operation_status });
-        window.dispatchEvent(new CustomEvent('vip_hq_schedules_updated'));
-        haptics.success();
-      } else {
-        setOperationError(data.error || '운행 상태 보고에 실패했습니다. 다시 시도해 주세요.');
-        haptics.errorAlert();
-      }
+      if(!item.driver_id)throw Error('기사 정보를 확인해 주세요.');
+      const write=stage({kind:'operation',body:{
+        scheduleId:item.id,driverId:item.driver_id,version:item.version || 1,
+        date:item.date,pickup:item.pickup_time?.slice(0,5) || '',from:currentOpStatus,status:nextStatus,
+      }});
+      const result=await sendWrite(write);
+      if(result.state==='saved')haptics.success();
+      if(result.state==='blocked')haptics.errorAlert();
     } catch (e) {
-      setOperationError('연결에 실패했습니다. 운행 상태를 다시 선택해 주세요.');
+      setOperationError(e instanceof Error && /[가-힣]/.test(e.message)?e.message:'저장 실패 · 기기 저장 공간을 확인해 주세요.');
       haptics.errorAlert();
-      console.error(e);
     } finally {
       setIsUpdatingOp(false);
     }
@@ -404,7 +394,7 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
       {item.isAcknowledged && !isCancelled && (
         <div className="pt-1 flex flex-col gap-2">
           <div className="flex items-center justify-between text-xs px-0.5">
-            <span className="text-slate-500 font-semibold">실시간 운행 단계</span>
+            <span className="text-slate-500 font-semibold">{pendingPhase==='blocked'?'운행 단계 · 확인 필요':pendingPhase?'운행 단계 · 전송 대기':'실시간 운행 단계'}</span>
             <span className="font-extrabold text-[#1E60F3]">
               {currentOpStatus === 'ready' && '1단계: 운행 준비'}
               {currentOpStatus === 'arrived_pickup' && '2단계: 픽업지 도착'}
@@ -427,10 +417,10 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
                 <button
                   key={stage.key}
                   type="button"
-                  disabled={isUpdatingOp}
+                  disabled={isUpdatingOp || pendingPhase==='blocked' || !transitions[currentOpStatus]?.includes(stage.key as Phase)}
                   onClick={(e) => {
                     e.stopPropagation();
-                    handleUpdateOpStatus(stage.key as any);
+                    handleUpdateOpStatus(stage.key as Phase);
                   }}
                   className={`py-2.5 px-1 text-xs rounded-xl transition-all text-center cursor-pointer ${
                     isActive

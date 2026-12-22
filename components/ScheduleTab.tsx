@@ -1,5 +1,7 @@
 'use client';
-import { stage, sendWrite, forget } from '@/utils/driverOutbox';
+import { asOf, currentTrips, loadDriverTrips } from '@/utils/driverTripSnapshot';
+import { applyPhase } from '@/utils/driverOperations';
+import { stage, sendWrite, forget, QUEUE_CHANGED, pendingWrites, type OperationWrite } from '@/utils/driverOutbox';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { DriverProfile, LocationPreset } from '@/types';
@@ -128,6 +130,17 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 }) => {
   // Schedules state (starts with empty state by default, populated dynamically per vehicle)
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
+  const [pending,setPending]=useState<OperationWrite[]>([]);
+  useEffect(()=>{
+    const refresh=()=>{
+      try{setPending(pendingWrites(profile.driverId || '').filter((i):i is OperationWrite=>i.kind==='operation'));}
+      catch{setPending([]);}
+    };
+    refresh();
+    window.addEventListener(QUEUE_CHANGED,refresh);
+    window.addEventListener('storage',refresh);
+    return ()=>{window.removeEventListener(QUEUE_CHANGED,refresh);window.removeEventListener('storage',refresh);};
+  },[profile.driverId]);
   const [legSelection, setLegSelection] = useState<{ schedule: ScheduleItem; action: DriverLegAction } | null>(null);
   const needsLegSelection = (item: ScheduleItem) =>
     (item.routeWaypoints?.length || 0) > 2 ||
@@ -207,19 +220,16 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   const fetchSchedulesForVehicle = useCallback(async (vNo: string) => {
     const seq=++readSequence.current;
-    try {
-      const res=await fetch('/api/schedules?include_cancelled=1',{cache:'no-store'});
-      if(!res.ok) throw Error();
-      const data=await res.json();
-      if(seq!==readSequence.current) return;
-      if(!Array.isArray(data.schedules)) throw Error();
-      setSchedules(sortSchedulesChronologically(data.schedules));
-      setSyncWarning('');
-      setScheduleTitle('내 운행 일정');
-    } catch {
-      if(seq===readSequence.current)setSyncWarning('최신 일정을 불러오지 못했습니다. 연결 후 다시 확인해 주세요.');
-    }
-  }, []);
+    const driver=profile.driverId || '';
+    const cached=currentTrips(driver);
+    if(cached)setSchedules(sortSchedulesChronologically(cached.rows));
+    const data=await loadDriverTrips(driver);
+    if(seq!==readSequence.current)return;
+    setSchedules(sortSchedulesChronologically(data?.rows || []));
+    setSyncWarning(!data?'일정을 확인할 수 없습니다. 연결 후 다시 확인해 주세요.':
+      data.stale?`${asOf(data.at)} 기준 · ${data.day?'오늘 일정만 표시합니다. ':''}연결 후 자동 갱신합니다.`:'');
+    setScheduleTitle('내 운행 일정');
+  }, [profile.driverId]);
 
   useEffect(() => {
     const activeTargetVehicle = !ENABLE_DEV_FLEET_SWITCHER
@@ -238,12 +248,16 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     };
 
     const intervalId = window.setInterval(syncDriverSchedules, 8000);
+    window.addEventListener('offline',syncDriverSchedules);
+    window.addEventListener('online',syncDriverSchedules);
     window.addEventListener('focus', syncDriverSchedules);
     document.addEventListener('visibilitychange', syncDriverSchedules);
     window.addEventListener('vip_hq_schedules_updated', syncDriverSchedules);
 
     return () => {
       window.clearInterval(intervalId);
+      window.removeEventListener('offline',syncDriverSchedules);
+      window.removeEventListener('online',syncDriverSchedules);
       window.removeEventListener('focus', syncDriverSchedules);
       document.removeEventListener('visibilitychange', syncDriverSchedules);
       window.removeEventListener('vip_hq_schedules_updated', syncDriverSchedules);
@@ -1064,7 +1078,10 @@ ${scheduleItemsFormatted}`;
 
           {/* Schedule Cards List */}
           <div className="space-y-3">
-            {filteredSchedules.map((item, itemIdx) => {
+            {filteredSchedules.map((original, itemIdx) => {
+              const chain=pending.filter(i=>i.body.scheduleId===original.id && i.driver===original.driver_id);
+              const blocked=chain.some(i=>i.blocked || i.body.version!==(original.version || 1));
+              const item=blocked?original:chain.reduce((row,i)=>applyPhase(row,i.body),original);
               const previous = filteredSchedules[itemIdx - 1];
               const eventKey = item.event_id || item.id;
               const previousEventKey = previous?.event_id || previous?.id;
@@ -1081,6 +1098,7 @@ ${scheduleItemsFormatted}`;
                     </div>
                   )}
                   <ScheduleCard
+                    pendingPhase={blocked?'blocked':chain.length?'waiting':undefined}
                     item={item}
                     onOpenLog={onOpenLog}
                     onNavigate={(sch) => {

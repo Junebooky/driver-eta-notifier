@@ -4,18 +4,10 @@ import { supabaseAdmin } from '@/lib/supabase/server';
 import { encodeScheduleMeta, hydrateRawScheduleRow } from '@/lib/dispatch/scheduleServerStore';
 import { verifyServerAuth, driverCanAccessSchedule } from '@/lib/auth/serverAuth';
 
+import { transitions as VALID_NEXT_STATUSES, type Phase } from '@/utils/driverOperations';
+import { sameOrigin, UUID } from '@/lib/driverReports/http';
 export const dynamic = 'force-dynamic';
-
-export type OperationStatus = 'ready' | 'arrived_pickup' | 'boarded' | 'in_transit' | 'completed';
-
-// Valid sequential transitions for drivers in operation lifecycle
-const VALID_NEXT_STATUSES: Record<OperationStatus, OperationStatus[]> = {
-  ready: ['arrived_pickup', 'boarded', 'in_transit'],
-  arrived_pickup: ['boarded', 'in_transit'],
-  boarded: ['in_transit', 'completed'],
-  in_transit: ['completed'],
-  completed: [], // terminal state
-};
+export type OperationStatus = Phase;
 
 export async function POST(req: NextRequest) {
   try {
@@ -26,6 +18,16 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const { scheduleId, status, note } = body;
+    const queued=req.headers.get('x-driver-queue')==='1';
+    const requestId=req.headers.get('idempotency-key');
+    if(queued){
+      if(!req.headers.get('origin') || !sameOrigin(req) || auth.session.role!=='driver' || auth.session.reportDevice ||
+        !auth.session.driverId || auth.session.driverId!==body.driverId)
+        return NextResponse.json({ok:false,error:'본인 계정에서만 운행 단계를 전송할 수 있습니다.'},{status:403});
+      if(!UUID.test(requestId || '') || !UUID.test(scheduleId) || !Number.isInteger(body.version) ||
+        !Number.isSafeInteger(body.queuedAt) || body.queuedAt<=0 || body.queuedAt>Date.now()+300000)
+        return NextResponse.json({ok:false,error:'운행 기록과 기기 시간을 확인해 주세요.'},{status:400});
+    }
 
     if (!scheduleId || !status) {
       return NextResponse.json({ ok: false, error: 'scheduleId and status are required' }, { status: 400 });
@@ -43,9 +45,16 @@ export async function POST(req: NextRequest) {
       .eq('id', scheduleId)
       .maybeSingle();
 
-    if (fetchErr || !currentSchedule) {
-      return NextResponse.json({ ok: false, error: fetchErr?.message || '배차 일정을 찾을 수 없습니다.' }, { status: 404 });
+    if(fetchErr)return NextResponse.json({ok:false,error:'일정 조회에 실패했습니다.'},{status:503});
+    if (!currentSchedule) {
+      return NextResponse.json({ ok: false, error: '배차 일정을 찾을 수 없습니다.' }, { status: 404 });
     }
+
+    const hydrated = hydrateRawScheduleRow(currentSchedule);
+    if(queued && (hydrated.org_id!==auth.session.org || hydrated.driver_id!==auth.session.driverId ||
+      hydrated.dispatch_status!=='published' || currentSchedule.status==='deleted' ||
+      (hydrated.version || 1)!==body.version || (hydrated.last_ack_version || 0)<body.version))
+      return NextResponse.json({ok:false,error:'일정이 변경되었거나 취소되었습니다. 최신 일정을 확인해 주세요.'},{status:409});
 
     // Protection 1: Block status changes on cancelled schedules
     if (currentSchedule.dispatch_status === 'cancelled' || currentSchedule.status === 'cancelled') {
@@ -65,6 +74,13 @@ export async function POST(req: NextRequest) {
 
       // Protection 3: Validate sequential operation status transition for drivers
       const currentOpStatus = (currentSchedule.operation_status || 'ready') as OperationStatus;
+      if(queued){
+        const prior=hydrated.operation_history?.find((entry:{requestId?:string})=>entry.requestId===requestId);
+        if(prior?.toStatus===status && prior.fromStatus===body.from)
+          return NextResponse.json({ok:true,scheduleId,operationStatus:status,replayed:true});
+        if(prior || currentOpStatus!==body.from || currentSchedule.status==='completed' || currentOpStatus===status)
+          return NextResponse.json({ok:false,error:'서버의 운행 단계가 변경되었습니다. 최신 일정을 확인해 주세요.'},{status:409});
+      }
       if (currentOpStatus === status) {
         // No-op or update note
       } else {
@@ -93,7 +109,8 @@ export async function POST(req: NextRequest) {
     const newHistoryEntry = {
       fromStatus: currentSchedule.operation_status || 'ready',
       toStatus: status,
-      timestamp: nowIso,
+      timestamp: queued ? new Date(body.queuedAt).toISOString() : nowIso,
+      ...(queued ? {requestId,receivedAt:nowIso} : {}),
       changedBy: verifiedActorName,
       note: note || '',
     };
@@ -101,8 +118,7 @@ export async function POST(req: NextRequest) {
     const updatedHistory = [...existingHistory, newHistoryEntry];
 
     // Auto-prepare customer arrival message draft when transitioning to 'arrived_pickup' (never auto-sends)
-    const hydrated = hydrateRawScheduleRow(currentSchedule);
-    const shouldPrepareArrivalMsg =
+    const shouldPrepareArrivalMsg = (!queued || (!body.superseded && Date.now()-body.queuedAt<300000)) &&
       status === 'arrived_pickup' && currentSchedule.operation_status !== 'arrived_pickup';
 
     const nextMeta = shouldPrepareArrivalMsg
@@ -131,6 +147,10 @@ export async function POST(req: NextRequest) {
 
     // 2. Update schedule in Supabase
     let write = supabaseAdmin.from('schedules').update(updatePayload).eq('id',scheduleId);
+    if(queued){
+      write=write.eq('driver_id',auth.session.driverId).eq('org_id',auth.session.org).eq('dispatch_status','published');
+      write=currentSchedule.operation_status ? write.eq('operation_status',body.from) : write.is('operation_status',null);
+    }
     if(currentSchedule.updated_at) write=write.eq('updated_at',currentSchedule.updated_at);
     const {data:updated,error:updateErr}=await write.select('id').maybeSingle();
     if(!updateErr && !updated) return NextResponse.json({ok:false,error:'일정이 변경되었습니다. 새로고침 후 다시 확인해 주세요.'},{status:409});
