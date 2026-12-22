@@ -81,8 +81,22 @@ try{
   await new Promise(resolve=>setTimeout(resolve,100));
  }
  assert.ok(ready,`Next server did not start: ${logs}`);
- const html=await(await fetch(base+'/login')).text();assert.ok(html.includes('Driver Cockpit')&&html.includes('본사 관리자 로그인')&&html.includes('계정 이메일'));
- const hqHtml=await(await fetch(base+'/hq/login')).text();assert.ok(hqHtml.includes('본사 관리자 로그인')&&hqHtml.includes('계정 이메일'));
+ // Test rendered markup, not serialized React flight payloads or bundled scripts.
+ const visibleMarkup=html=>html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi,'');
+ async function assertLoginPage(path,heading,button,forbidden){
+  const response=await fetch(base+path,{redirect:'manual'});
+  assert.equal(response.status,200,path+' should be a standalone login page');
+  const html=visibleMarkup(await response.text());
+  assert.ok(html.includes(heading),path+' heading');
+  assert.ok(html.includes(button),path+' submit button');
+  assert.ok(html.includes('계정 이메일')&&html.includes('비밀번호'),path+' personal credentials');
+  assert.match(html,/type="email"/);assert.match(html,/type="password"/);
+  assert.doesNotMatch(html,forbidden,path+' must not show another portal');
+  assert.doesNotMatch(html,/one-time-code|인증 앱 번호|빠른 선택 로그인|바로 로그인/,path+' must not show initial MFA or development login');
+ }
+ await assertLoginPage('/login','Driver Cockpit','기사 로그인',/본사 관리자 로그인|관리자 로그인/);
+ await assertLoginPage('/hq/login','본사 관리자 로그인','관리자 로그인',/Driver Cockpit|기사 로그인/);
+ console.log('PASS isolated login pages: driver and HQ have separate entry points, personal credentials only, no initial MFA or development switch');
  assert.equal((await fetch(base+'/api/driver-reports')).status,401);assert.equal((await fetch(base+'/api/hq/report-workbook?download=1')).status,401);
  assert.equal((await fetch(base+'/api/driver')).status,401);assert.equal((await fetch(base+'/api/schedules')).status,401);
  assert.equal((await post('/api/auth/session',{action:'dev_switch',target:'admin'})).status,403);
@@ -97,7 +111,7 @@ try{
  await assertRepresentativeRedirect();
  await assertPageRedirect('/representative/login',undefined,'/hq/login');
  await assertRepresentativeRedirect(cookie,'/hq?tab=dashboard');
- const forged=await post('/api/auth/session',{email:'hq@example.invalid',password:'isolated-password',portal:'driver'});assert.equal(forged.status,403);assert.ok(forged.headers.getSetCookie().every(value=>value.includes('Max-Age=0')));
+ const forged=await post('/api/auth/session',{email:'hq@example.invalid',password:'isolated-password',portal:'driver'});assert.equal(forged.status,403);assert.ok(forged.headers.getSetCookie().length>0);assert.ok(forged.headers.getSetCookie().every(value=>value.includes('Max-Age=0')));
  const repLogin=await post('/api/auth/session',{email:'representative@example.invalid',password:'isolated-password',portal:'representative'});assert.equal(repLogin.status,200);
  const repCookie=cookies(repLogin),rep=await repLogin.json();assert.equal(rep.session.role,'hq_admin');assert.equal(rep.session.isRepresentative,true);
  await assertRepresentativeRedirect(repCookie,'/hq?tab=dashboard');
@@ -140,7 +154,10 @@ try{
 
  assert.equal((await post('/api/receipt/scan',{image:'/../../.env'},cookie)).status,400);
  assert.equal((await post('/api/schedules/dispatch',{date:'2026-12-01',pickupTime:'19:00',origin:'A',destination:'B'},cookie)).status,400);
- const driverLogin=await post('/api/auth/session',{email:'driver@example.invalid',password:'isolated-password',role:'hq'});assert.equal(driverLogin.status,200);
+ const wrongDriverPortal=await post('/api/auth/session',{email:'driver@example.invalid',password:'isolated-password',portal:'hq'});
+ assert.equal(wrongDriverPortal.status,403);assert.ok(wrongDriverPortal.headers.getSetCookie().length>0);assert.ok(wrongDriverPortal.headers.getSetCookie().every(value=>value.includes('Max-Age=0')));
+ // The untrusted role field must not elevate a driver, even on the correct portal.
+ const driverLogin=await post('/api/auth/session',{email:'driver@example.invalid',password:'isolated-password',portal:'driver',role:'hq'});assert.equal(driverLogin.status,200);
  const driverCookie=cookies(driverLogin);const driverSession=await driverLogin.json();assert.equal(driverSession.session.role,'driver');assert.equal(driverSession.session.driverId,driverId);
  assert.equal((await fetch(base+'/',{headers:{cookie:driverCookie},redirect:'manual'})).status,200,'driver launch remains the existing cockpit');
  assert.equal((await fetch(base+'/api/hq/report-workbook?download=1',{headers:{cookie:driverCookie}})).status,403);
