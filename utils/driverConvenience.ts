@@ -20,6 +20,29 @@ export function normalizePlateKey(plate?: string | null): string {
   return cleaned;
 }
 
+export function isDrivingLogIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + 'T00:00:00.000Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+export interface PriorVehicleOdometer {
+  vehiclePlate: string;
+  endKm: number;
+  drivingDate: string;
+  shortDate: string;
+}
+
+/** Suggestions are advisory and must belong to the exact vehicle and an earlier day. */
+export function isPriorVehicleOdometer(value: unknown, plate: string, beforeDate: string): value is PriorVehicleOdometer {
+  if (!value || typeof value !== 'object' || !isDrivingLogIsoDate(beforeDate)) return false;
+  const row = value as Partial<PriorVehicleOdometer>;
+  const key = normalizePlateKey(plate);
+  return !!key && typeof row.vehiclePlate === 'string' && normalizePlateKey(row.vehiclePlate) === key &&
+    typeof row.endKm === 'number' && Number.isSafeInteger(row.endKm) && row.endKm > 0 &&
+    isDrivingLogIsoDate(row.drivingDate) && row.drivingDate < beforeDate && typeof row.shortDate === 'string';
+}
+
 /**
  * Formats the current wall-clock time in Asia/Seoul (KST) as HH:mm.
  */
