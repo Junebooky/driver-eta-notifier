@@ -14,7 +14,7 @@ export function calculatePicketLayout(
 ) {
   if (![width, height, textWidthAt100].every(v => Number.isFinite(v) && v > 0)) return null;
   const available = Math.max(1, width - Math.min(32, width * 0.08));
-  const desired = Math.max(1, Math.min(height * 0.66, width * 0.26, 240));
+  const desired = Math.max(1, Math.min(height * 0.66, width * 0.20, 240));
   const fit = Math.min(desired, available * 100 / textWidthAt100);
   const scrolling = motion === 'scroll' || (motion === 'auto' && fit < desired * 0.76);
   const staticFontPx = Math.max(1, fit);
