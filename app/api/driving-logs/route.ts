@@ -14,7 +14,7 @@ import {
   formatDrivingLogForVipExcelReport,
   resolveVipReportServiceType,
 } from '@/utils/drivingLogToVipExcelReport';
-import { normalizePlateKey } from '@/utils/driverConvenience';
+import { isDrivingLogIsoDate, normalizePlateKey } from '@/utils/driverConvenience';
 
 export const dynamic = 'force-dynamic';
 
@@ -242,11 +242,17 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ ok: true, lastOdometer: null });
       }
       const excludeDate = searchParams.get('excludeDate')?.trim() || '';
-      const { data: recentRows, error: odoErr } = await supabaseAdmin
+      if (excludeDate && !isDrivingLogIsoDate(excludeDate)) {
+        return NextResponse.json({ ok: true, lastOdometer: null });
+      }
+      let priorQuery = supabaseAdmin
         .from('driving_logs')
         .select('vehicle_plate, end_km, driving_date, updated_at')
         .eq('organization_id', auth.session.org)
-        .gt('end_km', 0)
+        .gt('end_km', 0);
+      // A historical log must never suggest mileage recorded after that trip.
+      if (excludeDate) priorQuery = priorQuery.lt('driving_date', excludeDate);
+      const { data: recentRows, error: odoErr } = await priorQuery
         .order('driving_date', { ascending: false })
         .order('updated_at', { ascending: false })
         .limit(80);
@@ -257,8 +263,9 @@ export async function GET(req: NextRequest) {
 
       const matched = (recentRows || []).find((r: any) => {
         if (normalizePlateKey(r.vehicle_plate) !== targetKey) return false;
-        if (excludeDate && r.driving_date === excludeDate) return false;
-        return formatOdoNum(r.end_km) > 0;
+        if (!isDrivingLogIsoDate(r.driving_date) || (excludeDate && r.driving_date >= excludeDate)) return false;
+        const endKm = formatOdoNum(r.end_km);
+        return Number.isSafeInteger(endKm) && endKm > 0;
       });
 
       if (!matched) {
