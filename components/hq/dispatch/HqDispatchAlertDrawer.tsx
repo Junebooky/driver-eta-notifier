@@ -19,7 +19,10 @@ import { UnackEscalationAlert } from '@/utils/unackAlertEngine';
 import { DispatchRouteTimeline } from '@/components/common/DispatchRouteTimeline';
 import { haptics } from '@/utils/haptics';
 
+import type { TodayFeed } from '../operations/DriverToday';
+
 interface HqDispatchAlertDrawerProps {
+  feed: TodayFeed;
   isOpen: boolean;
   onClose: () => void;
   alerts: UnackEscalationAlert[];
@@ -30,7 +33,7 @@ interface HqDispatchAlertDrawerProps {
   onOpenCustomerMessage: (bookingId: string, trigger?: CustomerNotificationTrigger) => void;
 }
 
-type FilterTab = 'all' | 'imminent' | 'unacked' | 'omission' | 'customer';
+type FilterTab = 'driver' | 'all' | 'imminent' | 'unacked' | 'omission' | 'customer';
 
 interface AlertItemCardProps {
   item: UnackEscalationAlert;
@@ -322,7 +325,7 @@ export function AlertItemCard({
 export default function HqDispatchAlertDrawer({
   isOpen,
   onClose,
-  alerts,
+  alerts, feed,
   onSendReminder,
   onOpenBookingDetail,
   onOpenCustomerMessage,
@@ -360,21 +363,24 @@ export default function HqDispatchAlertDrawer({
     ).length;
     const omission = alerts.filter((a) => a.category === 'unassigned_omission').length;
     const customer = alerts.filter((a) => a.category === 'customer_notify_pending').length;
-    return { all: alerts.length, imminent, unacked, omission, customer };
-  }, [alerts]);
+    const driver=feed.notices.length;
+    return { all: alerts.length+driver, driver, imminent, unacked, omission, customer };
+  }, [alerts,feed.notices.length]);
 
   const tabs = useMemo(
     () => [
       { id: 'all' as const, label: '전체', count: counts.all },
+      ...(feed.enabled ? [{ id: 'driver' as const, label: '운행·일지', count: counts.driver }] : []),
       { id: 'imminent' as const, label: '긴급', count: counts.imminent },
       { id: 'unacked' as const, label: '기사 확인', count: counts.unacked },
       { id: 'omission' as const, label: '미배정', count: counts.omission },
       { id: 'customer' as const, label: '안내 대기', count: counts.customer },
     ],
-    [counts]
+    [counts,feed.enabled]
   );
 
   const filteredAlerts = useMemo(() => {
+    if (activeTab === 'driver')return [];
     if (activeTab === 'imminent') {
       return alerts.filter(
         (a) => a.severity === 'critical' || a.severity === 'urgent' || a.category === 'unacked_imminent'
@@ -424,6 +430,8 @@ export default function HqDispatchAlertDrawer({
     }
   };
 
+  const showDriver=feed.enabled && (activeTab==='driver' || activeTab==='all');
+  const driverRows=showDriver?feed.notices:[];
   if (!isOpen || !mounted) return null;
 
   return createPortal(
@@ -445,13 +453,13 @@ export default function HqDispatchAlertDrawer({
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/images/icons/alarm.png"
-              alt="배차 확인 알림"
+              alt="배차·운행 알림"
               className="w-10 h-10 sm:w-11 sm:h-11 object-contain shrink-0 select-none"
               draggable={false}
             />
             <div className="min-w-0">
               <h2 id={titleId} className="text-[19px] font-bold tracking-[-0.03em] text-[#17233B] sm:text-[21px]">
-                배차 확인 알림
+                배차·운행 알림
               </h2>
               <p className="text-xs sm:text-[13px] text-slate-400 font-normal mt-0.5 truncate">
                 확인 필요한 건만 모아 보여줍니다.
@@ -505,16 +513,26 @@ export default function HqDispatchAlertDrawer({
 
         {/* 3. Alert List */}
         <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain bg-[#FAFBFD] p-5 sm:p-6">
-          {filteredAlerts.length === 0 ? (
+          {showDriver && feed.error && <p role="alert" className="text-sm text-rose-700">
+            운행 현황 조회 실패 {feed.data && '· 이전 조회 결과입니다.'}
+            <button type="button" className="ml-2 text-[#1E60F3]" onClick={feed.reload}>다시 조회</button>
+          </p>}
+          {showDriver && !feed.data && !feed.error && <p className="text-sm text-slate-500">운행 현황 확인 중…</p>}
+          {driverRows.map(row=><article key={row.id} className="space-y-1 rounded-2xl bg-white p-4 shadow-[0_4px_14px_rgba(35,49,78,0.045)]">
+            <h3 className="text-sm font-semibold text-[#253653]">{row.name} · {row.notice}</h3>
+            <p className="text-sm text-slate-600">{row.customer} · {row.plate}</p>
+            <p className="text-xs text-slate-500">{feed.data?.day} · {row.start}{row.end && ' – '+(row.nextDay?'익일 ':'')+row.end}{row.state!=='completed' && ' · '+row.operation}</p>
+          </article>)}
+          {filteredAlerts.length === 0 && !driverRows.length && (!showDriver || (feed.data && !feed.error)) ? (
             <div className="flex flex-col items-center justify-center rounded-[20px] bg-white px-6 py-14 text-center shadow-[0_5px_16px_rgba(35,49,78,0.045)]">
               <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-[#F7F9FC]">
                 <CheckCircle2 className="size-6 text-[#73839D]" />
               </div>
               <p className="text-sm font-bold text-slate-800">
-                확인이 필요한 배차 알림이 없습니다.
+                확인이 필요한 알림이 없습니다.
               </p>
               <p className="text-xs text-slate-400 mt-1">
-                모든 배차가 정상 확인되었거나 대기 중인 안내가 완료되었습니다.
+                선택한 항목에 새 알림이 생기면 여기에 표시됩니다.
               </p>
             </div>
           ) : (

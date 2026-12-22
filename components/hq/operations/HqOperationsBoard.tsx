@@ -1,5 +1,5 @@
 'use client';
-import { DriverToday } from './DriverToday';
+import { DriverToday, type TodayFeed } from './DriverToday';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -34,6 +34,7 @@ import { groupOperationsByCustomer } from '@/utils/hqOperationsCustomerGroups';
 import { HqCard, HqBadge, HqInput, HqIconButton, HqButton } from '@/components/hq/ui';
 
 export interface HqOperationsBoardProps {
+  feed: TodayFeed;
   onOpenCustomerMessageForSchedule?: (
     scheduleId: string,
     trigger?: CustomerNotificationTrigger
@@ -465,7 +466,7 @@ const DEFAULT_OPERATIONAL_EVENTS: EventGroup[] = [
 ];
 
 export const HqOperationsBoard: React.FC<HqOperationsBoardProps> = ({
-  onOpenCustomerMessageForSchedule,
+  feed, onOpenCustomerMessageForSchedule,
 }) => {
   // Only actual server schedules are shown; demo events must not reappear after deletion.
   const [eventGroups, setEventGroups] = useState<EventGroup[]>([]);
@@ -754,7 +755,7 @@ export const HqOperationsBoard: React.FC<HqOperationsBoardProps> = ({
         {/* Divider */}
         <div className="h-px bg-[#F1F4F9]" />
 
-        <DriverToday />
+        <DriverToday feed={feed} />
 
         {/* 2. Top 5-Card KPI Summary Grid (QuickActionBar & Driver Card 스타일) */}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">

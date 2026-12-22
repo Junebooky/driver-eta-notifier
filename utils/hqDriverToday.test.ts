@@ -18,3 +18,21 @@ assert.equal(rows[1].operation,'운행 완료');
 assert.equal(rows[1].report,'초안');
 assert.equal(rows[2].report,'미제출');
 assert.equal(rows[2].start,'전일 시작');
+
+const at=(hhmm:string)=>Date.parse(day+'T'+hhmm+':00+09:00');
+const ready={...trip,operation_status:'ready' as const,end_time:'11:00'};
+const done={...trip,status:'completed' as const};
+assert.equal(driverToday([ready],[],day,org,at('09:14'))[0].notice,'');
+assert.match(driverToday([ready],[],day,org,at('09:15'))[0].notice,/픽업/);
+assert.equal(driverToday([trip],[],day,org,at('09:15'))[0].notice,'');
+assert.match(driverToday([ready],[],day,org,at('11:15'))[0].notice,/종료/);
+assert.equal(driverToday([{...trip,end_date:'2026-12-23',end_time:'01:00'}],[],day,org,at('23:45'))[0].notice,'');
+assert.match(driverToday([done],[],day,org)[0].notice,/미제출/);
+assert.match(driverToday([done],[{...log,booking_id:null}],day,org)[0].notice,/연결 확인/);
+assert.match(rows[1].notice,/초안/);
+for(const status of ['반려','보완 필요']){
+  assert.ok(driverToday([done],[{...log,status}],day,org)[0].notice.includes(status));
+}
+for(const status of ['검토 대기','검토 중','승인 완료']){
+  assert.equal(driverToday([done],[{...log,status}],day,org)[0].notice,'');
+}

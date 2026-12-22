@@ -5,16 +5,15 @@ import { RefreshCw } from 'lucide-react';
 import type { DriverTodayRow } from '@/utils/hqDriverToday';
 
 const clock=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'});
-const filters=['전체','운행 중','운행 완료','완료 후 미제출'] as const;
+const filters=['전체','확인 필요','운행 중','운행 완료','완료 후 미제출'] as const;
 type Snapshot={day:string;checked:number;rows:DriverTodayRow[]};
 
-export function DriverToday(){
+export function useDriverToday(enabled:boolean){
   const [data,setData]=useState<Snapshot>();
   const [error,setError]=useState(false);
   const [refresh,setRefresh]=useState(0);
-  const [filter,setFilter]=useState<string>('전체');
-  const [query,setQuery]=useState('');
   useEffect(()=>{
+    if(!enabled)return;
     let active=true;
     let request:AbortController|undefined;
     async function sync(){
@@ -41,10 +40,25 @@ export function DriverToday(){
       document.removeEventListener('visibilitychange',sync);
       window.removeEventListener('online',sync);
     };
-  },[refresh]);
+  },[refresh,enabled]);
+  return {
+    enabled,data:enabled?data:undefined,error:enabled && error,
+    notices:enabled?data?.rows.filter(row=>row.notice) || []:[],
+    reload:()=>setRefresh(n=>n+1),
+  };
+}
+export type TodayFeed=ReturnType<typeof useDriverToday>;
+
+export function DriverToday({feed}:{feed:TodayFeed}){
+  const {data,error,reload,notices}=feed;
+  const [filter,setFilter]=useState<string>('전체');
+  const [query,setQuery]=useState('');
+  if(!feed.enabled)return null;
   const rows=data?.rows || [];
   const selected=rows.filter(row=>{
-    if(filter==='완료 후 미제출'){
+    if(filter==='확인 필요'){
+      if(!row.notice)return false;
+    }else if(filter==='완료 후 미제출'){
       if(row.state!=='completed' || !['초안','미제출'].includes(row.report))return false;
     }else if(filter!=='전체' && row.operation!==filter)return false;
     return [row.name,row.plate,row.customer].join(' ').toLowerCase().replace(/\s/g,'').includes(query.toLowerCase().replace(/\s/g,''));
@@ -54,7 +68,7 @@ export function DriverToday(){
       <h2 className="text-base font-bold text-[#253653]">오늘 기사 현황
         {data && <span className="ml-2 text-xs font-medium text-slate-500">{new Set(rows.map(r=>r.driver)).size}명 · 일정 {rows.length}건</span>}
       </h2>
-      <button type="button" aria-label="기사 현황 새로고침" className="flex items-center gap-2 py-1 text-xs text-slate-500" onClick={()=>setRefresh(n=>n+1)}>
+      <button type="button" aria-label="기사 현황 새로고침" className="flex items-center gap-2 py-1 text-xs text-slate-500" onClick={reload}>
         {data && data.day+' '+clock.format(data.checked)+' 조회'} <RefreshCw size={14}/>
       </button>
     </div>
@@ -63,7 +77,7 @@ export function DriverToday(){
     {data && <>
       <div className="my-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1">{filters.map(label=><button key={label} type="button" aria-pressed={filter===label}
-          onClick={()=>setFilter(label)} className={'rounded-xl px-2.5 py-2 text-xs font-medium '+(filter===label?'bg-[#EEF3FF] text-[#1E60F3]':'text-slate-500 hover:bg-slate-50')}>{label}</button>)}</div>
+          onClick={()=>setFilter(label)} className={'rounded-xl px-2.5 py-2 text-xs font-medium '+(filter===label?'bg-[#EEF3FF] text-[#1E60F3]':'text-slate-500 hover:bg-slate-50')}>{label}{label==='확인 필요' && ' '+notices.length}</button>)}</div>
         <input aria-label="기사 현황 검색" placeholder="기사명, 차량번호, 고객사" value={query} onChange={e=>setQuery(e.target.value)}
           className="w-full rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700 sm:w-56"/>
       </div>
@@ -74,6 +88,7 @@ export function DriverToday(){
           <span className={row.state==='in_transit'?'font-semibold text-[#1E60F3]':''}>{row.operation}</span>
           <span className="text-xs">일지 · {row.report}</span>
           <span className="col-span-2 text-xs text-slate-500 md:col-span-1">최근 변경 {row.updated?new Date(row.updated).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'기록 없음'}</span>
+          {row.notice && <p className="col-span-full text-xs font-medium text-amber-800">{row.notice}</p>}
         </div>)}
         {!selected.length && <p className="py-4 text-center text-sm text-slate-500">{rows.length?'조건에 맞는 일정이 없습니다.':'오늘 기사에게 연결된 일정이 없습니다.'}</p>}
       </div>
