@@ -24,11 +24,12 @@ const self={location:{origin:'https://example.org'},addEventListener:(type:strin
   registration:{showNotification:(_:string,options:any)=>{notice=options;}},clients:{openWindow:(url:string)=>{opened=url;}}};
 runInNewContext(readFileSync('public/driver-push.js','utf8'),{self,URL,URLSearchParams});
 const booking='a0000000-0000-4000-8000-000000000001';
-for(const kind of ['test','remind','complete','review']){
+for(const kind of ['test','remind','complete','review','departure']){
   listeners.push({data:{json:()=>({kind,booking,date:'2026-12-22',customer:'private-customer',url:'https://other.invalid'})},waitUntil(){}});
   assert.ok(!JSON.stringify(notice).includes('private-customer'));
   listeners.notificationclick({notification:{data:notice.data,close(){}},waitUntil(){}});
   assert.equal(new URL(opened).origin,self.location.origin);
   if(kind==='review'||kind==='complete')assert.ok(opened.includes('#log?booking='+booking));
+  if(kind==='departure')assert.equal(new URL(opened).hash,'#pickup?booking='+booking);
   if(kind==='remind')assert.ok(opened.endsWith('#schedule'));
 }

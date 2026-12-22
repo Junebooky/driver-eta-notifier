@@ -7,6 +7,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { DriverProfile, LocationPreset } from '@/types';
 import { ScheduleItem, scheduleToPresets, sortSchedulesChronologically } from '@/data/ferrariSchedules';
 export { sortSchedulesChronologically };
+import { DepartureAlert, useDepartures } from './driver/DepartureAlert';
 import { ScheduleCard } from '@/components/ScheduleCard';
 import { canEditDriverSchedule } from '@/utils/driverSchedule';
 import { ScheduleFormModal } from '@/components/ScheduleFormModal';
@@ -129,6 +130,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   presets,
 }) => {
   // Schedules state (starts with empty state by default, populated dynamically per vehicle)
+  const departures=useDepartures(profile.driverId);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [pending,setPending]=useState<OperationWrite[]>([]);
   useEffect(()=>{
@@ -1098,6 +1100,9 @@ ${scheduleItemsFormatted}`;
                     </div>
                   )}
                   <ScheduleCard
+                    departure={item.isAcknowledged && item.status==='confirmed' && (!item.operation_status || item.operation_status==='ready') &&
+                      Date.parse(item.date+'T'+item.pickup_time.slice(0,5)+':00+09:00')>Date.now() &&
+                      <DepartureAlert key={item.id+':'+item.version} feed={departures} item={item} presets={presets} navi={profile.defaultNavi}/>}
                     pendingPhase={blocked?'blocked':chain.length?'waiting':undefined}
                     item={item}
                     onOpenLog={onOpenLog}

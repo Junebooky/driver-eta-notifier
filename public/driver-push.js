@@ -2,6 +2,7 @@
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 const messages = {
+  departure: '픽업지로 출발할 시간입니다. 일정을 확인해 주세요.',
   test: '이 기기에서 운행 알림을 받을 수 있습니다.',
   complete: '운행이 종료됐습니다. 안전하게 주차한 후 일지를 작성해 주세요.',
   review: '본사에서 일지 보완을 요청했습니다. 내용을 확인해 주세요.',
@@ -23,6 +24,7 @@ self.addEventListener('notificationclick',event=>{
   const {kind,booking,date}=event.notification.data || {};
   const target=new URL('/',self.location.origin);
   if(kind==='remind')target.hash='schedule';
+  if(kind==='departure')target.hash='pickup?'+new URLSearchParams({booking});
   if(kind==='review' || kind==='complete')target.hash='log?'+new URLSearchParams({booking,date});
   event.waitUntil(self.clients.openWindow(target.href));
 });

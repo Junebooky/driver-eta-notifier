@@ -15,6 +15,7 @@ import { scheduleToEventRoute, getEventRouteLegs } from '@/utils/driverEventFavo
 import { parseDriverFlightEntries } from '@/utils/driverFlightNumbers';
 
 interface ScheduleCardProps {
+  departure?:React.ReactNode;
   pendingPhase?:'waiting'|'blocked';
   item: ScheduleItem;
   onNavigate: (item: ScheduleItem) => void;
@@ -29,7 +30,7 @@ interface ScheduleCardProps {
 }
 
 export const ScheduleCard: React.FC<ScheduleCardProps> = ({
-  item, pendingPhase,
+  item, pendingPhase, departure,
   onNavigate,
   onPredict,
   onNavigateLeg,
@@ -390,6 +391,7 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
 
       </div>
 
+      {departure}
       {/* 5-Stage Live Operation Status Control (Visible when dispatch is confirmed) */}
       {item.isAcknowledged && !isCancelled && (
         <div className="pt-1 flex flex-col gap-2">

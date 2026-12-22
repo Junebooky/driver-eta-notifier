@@ -845,6 +845,7 @@ export default function DriverCockpit() {
     let cancelled=false;
     async function openNotice(){
       const hash=window.location.hash;
+      if(hash.startsWith('#pickup?booking=')){selectDriverTab('schedule');return;}
       if(hash!=='#schedule' && !hash.startsWith('#log?'))return;
       history.replaceState(history.state,'',location.pathname+location.search);
       if(hash==='#schedule'){selectDriverTab('schedule');return;}

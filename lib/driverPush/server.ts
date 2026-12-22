@@ -25,7 +25,7 @@ export function parseSubscription(input:unknown):PushSubscription|null{
 export function publicKey(){
   return process.env.DRIVER_VAPID_PRIVATE_KEY && process.env.DRIVER_VAPID_PUBLIC_KEY || '';
 }
-type Event={kind:'remind'|'complete'|'review'|'test'; booking?:string; date?:string};
+type Event={ttl?:number;kind:'departure'|'remind'|'complete'|'review'|'test'; booking?:string; date?:string};
 type Destination={endpoint_hash:string;subscription:PushSubscription;session_id:string;user_id:string};
 export async function deliver(row:Destination,event:Event){
   const sub=parseSubscription(row.subscription);
@@ -35,7 +35,7 @@ export async function deliver(row:Destination,event:Event){
     if(active.error || active.data!==true)return false;
     await webpush.sendNotification(sub,JSON.stringify(event),{
       vapidDetails:{subject:'https://driver-eta-notifier.vercel.app',publicKey:publicKey(),privateKey:process.env.DRIVER_VAPID_PRIVATE_KEY!},
-      TTL:event.kind==='test'?60:3600,timeout:4000,
+      TTL:event.ttl ?? (event.kind==='test'?60:3600),timeout:4000,
       topic:hash(event.kind+':'+(event.booking || event.date || '')).slice(0,32),
     });
     return true;

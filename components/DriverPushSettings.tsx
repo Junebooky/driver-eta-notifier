@@ -66,7 +66,7 @@ export function DriverPushSettings({driver}:{driver:string}){
         onClick={()=>void change(enabled?'disable':'enable')}
         className="rounded-xl bg-white px-4 py-2 text-[#1E60F3] disabled:opacity-50">{enabled?'알림 끄기':'알림 켜기'}</button>}
     </div>
-    <p>일정 재확인, 운행 종료 후 일지 작성, 일지 보완 요청</p>
+    <p>스마트 출발, 일정 재확인, 운행 종료 후 일지 작성, 일지 보완 요청</p>
     {enabled && <button type="button" disabled={busy} onClick={()=>void change('test')} className="py-2 font-medium text-[#1E60F3]">테스트 알림 받기</button>}
     {message && <p role="status">{message}</p>}
   </section>;
