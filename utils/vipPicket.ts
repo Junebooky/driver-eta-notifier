@@ -28,7 +28,7 @@ export function calculatePicketLayout(
 }
 
 export type PicketWakeStatus = 'pending' | 'active' | 'unavailable' | 'inactive';
-type WakeSentinel = { readonly released: boolean; release: () => Promise<void> };
+type WakeSentinel = { readonly released: boolean; release: () => Promise<void>; addEventListener?: (type: 'release', listener: () => void, options?: { once: boolean }) => void };
 type Visibility = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>;
 
 /** Acquire only while the board is shown. Handle late promises and reacquire
@@ -54,6 +54,11 @@ export function holdPicketWakeLock(
       const next = await request();
       if (disposed || doc.visibilityState !== 'visible') { release(next); return; }
       lock = next; report(next.released ? 'unavailable' : 'active');
+      next.addEventListener?.('release', () => {
+        if (lock !== next) return;
+        lock = null;
+        report(doc.visibilityState === 'visible' ? 'unavailable' : 'inactive');
+      }, { once: true });
     } catch { report('unavailable'); }
     finally { pending = false; }
   }
