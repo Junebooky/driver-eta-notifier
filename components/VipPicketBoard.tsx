@@ -18,7 +18,7 @@ export interface VipPicketBoardProps {
 export function VipPicketBoard({ name, subtitle, mode, theme, color, motion, speed }: VipPicketBoardProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
-  const [metrics, setMetrics] = useState<{ width: number; height: number; textWidth: number } | null>(null);
+  const [metrics, setMetrics] = useState<{ width: number; height: number; textWidth: number; name: string } | null>(null);
   useEffect(() => {
     let active = true;
     const measure = () => {
@@ -26,8 +26,8 @@ export function VipPicketBoard({ name, subtitle, mode, theme, color, motion, spe
       const { width, height } = viewport.current.getBoundingClientRect();
       const textWidth = probe.current.getBoundingClientRect().width;
       if (width <= 0 || height <= 0 || textWidth <= 0) return;
-      setMetrics(prev => prev?.width === width && prev.height === height && prev.textWidth === textWidth
-        ? prev : { width, height, textWidth });
+      setMetrics(prev => prev?.width === width && prev.height === height && prev.textWidth === textWidth && prev.name === name
+        ? prev : { width, height, textWidth, name });
     };
     measure();
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
@@ -40,7 +40,7 @@ export function VipPicketBoard({ name, subtitle, mode, theme, color, motion, spe
 
   const led = mode === 'led';
   const dark = led || theme === 'dark';
-  const layout = metrics && calculatePicketLayout(metrics.width, metrics.height, metrics.textWidth, led ? motion : 'fixed', speed);
+  const layout = metrics?.name === name ? calculatePicketLayout(metrics.width, metrics.height, metrics.textWidth, led ? motion : 'fixed', speed) : null;
   const scrolling = Boolean(led && layout?.scrolling);
   const ink = led ? PICKET_COLORS[color] : dark ? '#FFFFFF' : '#0F172A';
   const boardStyle = { '--picket-ink': ink, backgroundColor: led ? '#080B10' : dark ? '#0B1220' : '#FFFFFF', color: ink } as CSSProperties;
@@ -74,7 +74,7 @@ export function VipPicketBoard({ name, subtitle, mode, theme, color, motion, spe
           style={{ fontSize: 100, letterSpacing: 0 }}>{name}</span>
         <div className="sr-only" role="heading" aria-level={2}>{name}</div>
         <div aria-hidden="true" className={`absolute inset-0 items-center justify-center px-2 ${scrolling ? 'vip-picket-static-fallback' : 'flex'}`}>
-          <span className={`max-w-full whitespace-nowrap font-black leading-none ${textClass}`}
+          <span className={`max-w-full font-black leading-none ${layout ? 'whitespace-nowrap' : 'break-all'} ${textClass}`}
             style={{ fontSize: layout?.staticFontPx ?? 'clamp(12px, 6vw, 48px)', letterSpacing: 0 }}>{name}</span>
         </div>
         {scrolling && layout && <div aria-hidden="true" className="vip-picket-moving absolute inset-0 flex items-center overflow-hidden">
