@@ -423,6 +423,7 @@ export const HqBookingDetailModal: React.FC<HqBookingDetailModalProps> = ({
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-blue-100 text-[#1E60F3] font-mono">
               {booking.bookingNo}
+              {booking.publishedBy === '기사 직접 등록' && ' · 기사 직접 등록'}
             </span>
             <h3 className="truncate text-[18px] font-bold tracking-[-0.03em] text-[#17233B] sm:text-[20px]">
               {isNewBooking

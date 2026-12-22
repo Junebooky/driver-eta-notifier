@@ -94,6 +94,7 @@ export function purgeLocalCaches() {
   if (typeof window === 'undefined') return;
   try {
     // Clean any lingering legacy localStorage keys
+    for(const key of Object.keys(localStorage)) if(key.startsWith('cockpit_last_route')) localStorage.removeItem(key);
     localStorage.removeItem('cockpit_auth_token');
     localStorage.removeItem('cockpit_schedules_cache');
     localStorage.removeItem('cockpit_offline_actions');

@@ -57,5 +57,5 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
 
-  return <>{children}</>;
+  return <div key={checked.session.driverId} className="contents">{children}</div>;
 }

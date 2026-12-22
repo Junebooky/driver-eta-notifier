@@ -944,6 +944,7 @@ export interface VipExcelSyncResult {
 }
 
 export interface SubmitDriverLogResult {
+  bookingLink?: {status:string;reason?:string};
   ok: boolean;
   log?: HqDrivingLog;
   vipExcelSync?: VipExcelSyncResult;
@@ -982,7 +983,7 @@ export async function submitDriverLogToHqDb(
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok && data.log) {
       saveHqDrivingLogs([data.log, ...getHqDrivingLogs().filter(log => log.id !== data.log.id)]);
-      return { ok: true, log: data.log, vipExcelSync: data.vipExcelSync };
+      return { ok: true, log: data.log, bookingLink:data.bookingLink, vipExcelSync: data.vipExcelSync };
     }
     return { ok: false, error: data.error || '운행일지를 서버에 저장하지 못했습니다.' };
   } catch (err: any) {

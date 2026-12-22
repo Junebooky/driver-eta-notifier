@@ -48,6 +48,7 @@ export interface ScheduleItem {
   place_verified?: boolean;
   published_at?: string;
   published_by?: string;
+  driver_registered?: boolean;
   last_ack_version?: number;
   last_ack_at?: string;
   isAcknowledged?: boolean;

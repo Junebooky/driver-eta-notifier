@@ -1,3 +1,4 @@
+import { driverView } from '@/utils/driverSchedule';
 import { dispatchRequestContext } from '@/lib/dispatch/requestContext';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/server';
@@ -56,7 +57,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ schedules: [], fallback: false, error }, { status: 503 });
     }
 
-    return NextResponse.json({ schedules, fallback: false });
+    return NextResponse.json({ schedules: isDriver ? schedules.map(driverView) : schedules, fallback: false });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     console.error('Error fetching schedules from Supabase:', message);

@@ -508,15 +508,15 @@ export const HqOperationsBoard: React.FC<HqOperationsBoardProps> = ({
           driverName: s.driver_name || s.driverName || '미지정',
           driverPhone: s.driver_phone || s.driverPhone || '',
           vehiclePlate: s.vehicle_plate || s.vehiclePlate || '배정 대기',
-          vehicleModel: s.vehicle_model || s.vehicleModel || 'Mercedes-Benz Sprinter',
-          startDate: s.date || s.start_date || s.startDate || '2026-11-03',
-          startTime: s.pickup_time || s.start_time || s.startTime || '09:00',
+          vehicleModel: s.vehicle_model || s.vehicleModel || '차종 미입력',
+          startDate: s.date || s.start_date || s.startDate || '',
+          startTime: s.pickup_time || s.start_time || s.startTime || '시간 미정',
           endDate: s.end_date || s.endDate || s.date || '',
-          endTime: s.end_time || s.endTime || '19:00',
+          endTime: s.end_time || s.endTime || '종료 미정',
           pickupLocation: s.origin_name || s.origin || s.pickup_location || s.pickupLocation || '출발지',
           dropoffLocation: s.destination_name || s.destination || s.dropoff_location || s.dropoffLocation || '도착지',
           operationStatus: (s.operation_status || s.operationStatus || 'ready') as OperationStatus,
-          operationUpdatedAt: s.operation_updated_at ? new Date(s.operation_updated_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '오후 03:34',
+          operationUpdatedAt: s.operation_updated_at ? new Date(s.operation_updated_at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '갱신 전',
           pendingCustomerTrigger: s.pending_customer_trigger ?? null,
           operationHistory: s.operation_history || s.operationHistory || [],
           groupId: s.group_id || s.groupId,
@@ -1228,7 +1228,7 @@ export const HqOperationsBoard: React.FC<HqOperationsBoardProps> = ({
                                     <span>{statusConfig.label}</span>
                                   </HqBadge>
                                   <span className="text-[10px] text-slate-400 font-semibold pl-1">
-                                    {item.operationUpdatedAt || '오후 03:34'}
+                                    {item.operationUpdatedAt || '갱신 전'}
                                   </span>
                                 </div>
                               </td>
@@ -1339,7 +1339,7 @@ export const HqOperationsBoard: React.FC<HqOperationsBoardProps> = ({
                           {/* Row 3: Meta & Action */}
                           <div className="flex min-w-0 items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
                             <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-[#8492A4]">
-                              {item.vehicleModel} · {item.operationUpdatedAt || '오후 03:34'}
+                              {item.vehicleModel} · {item.operationUpdatedAt || '갱신 전'}
                             </span>
 
                             <HqButton variant="subtle" size="sm"

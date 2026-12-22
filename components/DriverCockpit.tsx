@@ -1,6 +1,7 @@
 'use client';
 import { useTenantPresentation } from '@/components/taas/TenantPresentation';
 
+import { getKstTodayDateStr } from '@/utils/dispatchConflictDetector';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useDriverProfile, getOrCreateDeviceUuid } from '@/hooks/useDriverProfile';
@@ -77,11 +78,12 @@ export function deduplicatePresets(list: LocationPreset[]): LocationPreset[] {
 }
 
 const ADMIN_MODE_KEY = 'protocol_cockpit_admin_mode_v1';
-const LAST_ROUTE_STORAGE_KEY = 'cockpit_last_route';
+
 
 export default function DriverCockpit() {
   const brand = useTenantPresentation();
   const { profile, isLoaded, updateProfile, setPreferredNavi } = useDriverProfile();
+  const routeKey=profile.driverId ? 'cockpit_last_route_'+profile.driverId : '';
   const {
     currentLocation: origin,
     setCurrentLocation: setOrigin,
@@ -737,6 +739,12 @@ export default function DriverCockpit() {
   const [activeBookingId, setActiveBookingId] = useState<string | undefined>(undefined);
   const isRouteRestoredRef = useRef(false);
 
+  const [logSchedule,setLogSchedule]=useState<ScheduleItem>();
+  const [todayTrips,setTodayTrips]=useState<ScheduleItem[]>([]);
+  const [homeSync,setHomeSync]=useState('오늘 일정 확인 중');
+  const logTrip=logSchedule?.id===activeBookingId ? logSchedule : undefined;
+  const logProfile=useMemo(()=>logTrip ? {...profile,carNumber:logTrip.vehicle_plate||profile.carNumber,
+    carModel:logTrip.vehicle_model||profile.carModel,passengerName:logTrip.passenger||profile.passengerName}:profile,[profile,logTrip]);
   const [activeTab, setActiveTab] = useState<DriverTab>('drive');
   const [eventFavorites, setEventFavorites] = useState<DriverEventFavorite[]>([]);
   const [eventFavoritesLoading, setEventFavoritesLoading] = useState(false);
@@ -777,6 +785,30 @@ export default function DriverCockpit() {
       window.removeEventListener('vip_hq_schedules_updated', onFocus);
     };
   }, [isLoaded, activeTab, isAddModalOpen, isLocationSearchOpen, refreshDriverEvents]);
+  useEffect(()=>{
+    if(!profile.driverId || activeTab!=='drive')return;
+    let active=true, busy=false;
+    const refresh=async()=>{
+      if(document.hidden||busy)return;
+      busy=true;
+      try {
+        const date=getKstTodayDateStr();
+        const res=await fetch('/api/schedules?date='+date,{cache:'no-store'});
+        if(!res.ok)throw Error();
+        const data=await res.json();
+        if(!active)return;
+        const rows:ScheduleItem[]=data.schedules.filter((s:ScheduleItem)=>s.driver_id===profile.driverId&&s.status!=='cancelled'&&s.status!=='completed');
+        setTodayTrips(rows);
+        setHomeSync(rows.length?'오늘 일정 '+rows.length+'건':'오늘 남은 일정 없음');
+      }catch{if(active){setTodayTrips([]);setHomeSync('일정 확인 필요');}}
+      finally{busy=false;}
+    };
+    void refresh();
+    const timer=setInterval(refresh,30000);
+    document.addEventListener('visibilitychange',refresh);
+    window.addEventListener('online',refresh);
+    return ()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh);};
+  },[activeTab,profile.driverId]);
   const selectDriverTab = (tab: DriverTab) => {
     haptics.lightTap();
     if (tab === 'log') {
@@ -810,7 +842,8 @@ export default function DriverCockpit() {
   // [태스크 1 & 2] Hydration-Safe 마운트 시 복원 로직 (다중 경유지 및 단일 경유지 하위 호환)
   useEffect(() => {
     try {
-      const savedRoute = localStorage.getItem(LAST_ROUTE_STORAGE_KEY);
+      if(!routeKey) return;
+      const savedRoute = localStorage.getItem(routeKey);
       if (savedRoute) {
         const parsed = JSON.parse(savedRoute);
         if (parsed.origin) setOrigin(parsed.origin);
@@ -828,15 +861,15 @@ export default function DriverCockpit() {
     } finally {
       isRouteRestoredRef.current = true;
     }
-  }, [setOrigin]);
+  }, [setOrigin,routeKey]);
 
   // [태스크 1 & 2] 상태 변경 시 자동 영속화 (다중 경유지 배열 직렬화)
   useEffect(() => {
-    if (!isRouteRestoredRef.current) return;
+    if (!routeKey || !isRouteRestoredRef.current) return;
     if (origin || destination) {
       try {
         localStorage.setItem(
-          LAST_ROUTE_STORAGE_KEY,
+          routeKey,
           JSON.stringify({
             origin,
             destination,
@@ -1472,7 +1505,7 @@ export default function DriverCockpit() {
         (schedule.adminWaypoints?.length || 0) > 0 || (schedule.waypoints?.length || 0) > 0)) return;
       setOrigin(originPreset);
       setDestination(destinationPreset);
-      if (schedule?.id) setActiveBookingId(String(schedule.id));
+      if (schedule?.id) {setLogSchedule(schedule);setActiveBookingId(String(schedule.id));}
       setIsAdminRoute(false);
       setAdminWaypoints([]);
       setWaypoints([]);
@@ -1497,7 +1530,7 @@ export default function DriverCockpit() {
       const { origin: originPreset, destination: destinationPreset } = leg
         ? pair as { origin: LocationPreset; destination: LocationPreset }
         : { origin: (pair as ReturnType<typeof scheduleToPresets>).originPreset, destination: (pair as ReturnType<typeof scheduleToPresets>).destinationPreset };
-      if (schedule?.id) setActiveBookingId(String(schedule.id));
+      if (schedule?.id) {setLogSchedule(schedule);setActiveBookingId(String(schedule.id));}
       setOrigin(originPreset);
       setDestination(destinationPreset);
       setIsAdminRoute(false);
@@ -1595,7 +1628,7 @@ export default function DriverCockpit() {
       const { originPreset, destinationPreset } = pair
         ? { originPreset: pair.origin, destinationPreset: pair.destination }
         : scheduleToPresets(schedule);
-      if (schedule?.id) setActiveBookingId(String(schedule.id));
+      if (schedule?.id) {setLogSchedule(schedule);setActiveBookingId(String(schedule.id));}
       setOrigin(originPreset);
       setDestination(destinationPreset);
       setWaypoints([]);
@@ -1710,6 +1743,11 @@ export default function DriverCockpit() {
         {/* Tab View Switch: [운행 대시보드] vs [배차 스케줄] */}
         {activeTab === 'drive' ? (
           <div className="flex-1 p-3.5 space-y-3 animate-fade-in">
+            <button type="button" onClick={()=>selectDriverTab('schedule')} className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white p-4 text-left shadow-[0_3px_18px_rgba(33,47,65,0.06)]">
+              <span className="min-w-0 text-sm font-medium text-slate-700">{homeSync}
+                {todayTrips[0] && <span className="mt-1 block truncate text-sm text-slate-500">{todayTrips[0].pickup_time} · {todayTrips[0].customer_name} · {todayTrips[0].vehicle_plate}</span>}
+              </span><span className="shrink-0 text-sm font-medium text-[#1E60F3]">일정 관리</span>
+            </button>
             {/* 1. Origin / Destination Separate Selection & Bidirectional Swap (⇄) UX + Top 4 Quick Utility Bar */}
             <OriginDestinationSelector
               origin={origin}
@@ -1898,6 +1936,7 @@ export default function DriverCockpit() {
               onRefreshEventFavorites={() => void refreshDriverEvents()}
               onLoadEventLeg={handleNavigateEventLeg}
               onOpenProfileModal={() => setIsProfileModalOpen(true)}
+              onOpenLog={item=>{setLogSchedule(item);setActiveBookingId(item.id);selectDriverTab('log');}}
               onSelectRouteForCockpit={handleSelectRouteFromSchedule}
               onOpenPredictionForSchedule={handleOpenPredictionForSchedule}
               onNavigateForSchedule={handleNavigateForSchedule}
@@ -1913,7 +1952,7 @@ export default function DriverCockpit() {
         {/* Keep the same editor mounted so switching tabs preserves unsaved input. */}
         {hasOpenedDrivingLog && <div hidden={activeTab !== 'log'} className="flex-1 bg-inherit">
           <DrivingLogModal presentation="page" isOpen={true}
-            onClose={() => selectDriverTab('drive')} driverProfile={profile} bookingId={activeBookingId}
+            onClose={() => selectDriverTab('drive')} driverProfile={logProfile} bookingId={activeBookingId} initialDate={logTrip?.date}
             onOpenProfileModal={() => setIsProfileModalOpen(true)}
             onUpdateProfile={updateProfile}
             onOpenLocationSearch={() => { setIsSelectingForSchedule(true); setIsLocationSearchOpen(true); }}

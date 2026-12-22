@@ -63,6 +63,7 @@ export interface HqScheduleMeta {
   placeVerified?: boolean;
   publishedAt?: string | null;
   publishedBy?: string | null;
+  registeredByDriver?: string;
   lastAckVersion: number;
   lastAckAt?: string | null;
   cancelReason?: string | null;
@@ -334,6 +335,7 @@ export function mapHydratedRowToScheduleItem(rawRow: Record<string, any>): Sched
               typeof point.lng === 'number' && Number.isFinite(point.lng))
           : undefined,
     published_at: row.published_at || undefined,
+    driver_registered: !!row.driver_id && meta.registeredByDriver === row.driver_id,
     published_by: row.published_by || undefined,
     last_ack_version: lastAckVersion,
     last_ack_at: row.last_ack_at || undefined,
@@ -549,6 +551,7 @@ export async function queryServerSchedules(params: {
 }
 
 export interface DispatchUpsertInput {
+  selfRegistration?: boolean;
   expectedVersion?: number;
   scheduleId?: string;
   bookingNo?: string;
@@ -901,7 +904,7 @@ async function prepareServerDispatchSchedule(
     };
   }
 
-  const cleanDrv = cleanDriverIdentity(input.driverName);
+  const cleanDrv = input.selfRegistration ? input.driverName?.trim() || '' : cleanDriverIdentity(input.driverName);
   const cleanPlt = cleanVehicleIdentity(input.vehiclePlate);
   const requestedStatus = input.dispatchStatus || 'published';
   if (requestedStatus === 'cancelled' && (!input.scheduleId || !input.expectedVersion || !input.cancelReason?.trim())) {
@@ -993,6 +996,13 @@ async function prepareServerDispatchSchedule(
       .maybeSingle();
     if (readError) return { error: '기존 배차 조회에 실패했습니다.', statusCode: 503 };
     if (!exRaw) return { error: '해당 배차를 찾을 수 없습니다.', statusCode: 404 };
+    if (input.selfRegistration && (exRaw.org_id !== 'vip_limousine_korea' ||
+      !input.driverId || exRaw.driver_id !== input.driverId ||
+      exRaw.schedule_meta?.registeredByDriver !== input.driverId ||
+      exRaw.dispatch_status !== 'published' || exRaw.status === 'completed' ||
+      (exRaw.operation_status && exRaw.operation_status !== 'ready'))) {
+      return {error:'운행 전 직접 등록한 본인 일정만 수정할 수 있습니다.', statusCode:403};
+    }
     existingHydrated = hydrateRawScheduleRow(exRaw);
     if (existingHydrated.dispatch_status === 'cancelled' || existingHydrated.status === 'cancelled') {
       return { error: '이미 취소된 예약입니다. 최신 예약을 확인해 주세요.', statusCode: 409 };
@@ -1102,6 +1112,13 @@ async function prepareServerDispatchSchedule(
     lastRemindedAt = null;
   }
 
+  if(input.selfRegistration){
+    nextVersion=(existingHydrated?.version || 0)+1;
+    pendingCustomerTrigger=null;
+    pendingCustomerTriggeredAt=null;
+    ackHistory.push({version:nextVersion,driverId:input.driverId!,driverName:input.driverName!,
+      deviceSummary:'기사 직접 등록',acknowledgedAt:nowIso});
+  }
   const bookingNo =
     input.bookingNo ||
     existingHydrated?._meta.bookingNo ||
@@ -1118,6 +1135,7 @@ async function prepareServerDispatchSchedule(
 
   const nextMeta: HqScheduleMeta = {
     ...(existingHydrated?._meta || {}),
+    registeredByDriver: input.selfRegistration ? input.driverId : undefined,
     originalDispatchBaseline: initialBaseline,
     bookingNo,
     routeWaypoints: input.routeWaypoints ?? existingHydrated?._meta.routeWaypoints,
@@ -1183,8 +1201,8 @@ async function prepareServerDispatchSchedule(
       effectiveDispatchStatus === 'published'
         ? input.publishedBy || '대표님/관리자'
         : existingHydrated?._meta.publishedBy ?? null,
-    lastAckVersion,
-    lastAckAt,
+    lastAckVersion: input.selfRegistration ? nextVersion : lastAckVersion,
+    lastAckAt: input.selfRegistration ? nowIso : lastAckAt,
     ackHistory,
     reminderCount,
     lastRemindedAt,
@@ -1204,7 +1222,7 @@ async function prepareServerDispatchSchedule(
       ? 'unassigned'
       : effectiveDispatchStatus === 'draft'
       ? 'draft'
-      : lastAckVersion >= nextVersion
+      : input.selfRegistration || lastAckVersion >= nextVersion
       ? 'confirmed'
       : 'scheduled';
 
@@ -1245,8 +1263,8 @@ async function prepareServerDispatchSchedule(
     vehicle_model: resolvedModel || null,
     dispatch_status: effectiveDispatchStatus,
     version: nextVersion,
-    last_ack_version: lastAckVersion,
-    last_ack_at: lastAckAt,
+    last_ack_version: nextMeta.lastAckVersion,
+    last_ack_at: nextMeta.lastAckAt,
     status: dbStatus,
     updated_at: nowIso,
   };
