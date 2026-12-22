@@ -156,7 +156,8 @@ try{
  assert.equal((await post('/api/schedules/dispatch',{date:'2026-12-01',pickupTime:'19:00',origin:'A',destination:'B'},cookie)).status,400);
  const wrongDriverPortal=await post('/api/auth/session',{email:'driver@example.invalid',password:'isolated-password',portal:'hq'});
  assert.equal(wrongDriverPortal.status,403);assert.ok(wrongDriverPortal.headers.getSetCookie().length>0);assert.ok(wrongDriverPortal.headers.getSetCookie().every(value=>value.includes('Max-Age=0')));
- const driverLogin=await post('/api/auth/session',{email:'driver@example.invalid',password:'isolated-password',portal:'driver'});assert.equal(driverLogin.status,200);
+ // The untrusted role field must not elevate a driver, even on the correct portal.
+ const driverLogin=await post('/api/auth/session',{email:'driver@example.invalid',password:'isolated-password',portal:'driver',role:'hq'});assert.equal(driverLogin.status,200);
  const driverCookie=cookies(driverLogin);const driverSession=await driverLogin.json();assert.equal(driverSession.session.role,'driver');assert.equal(driverSession.session.driverId,driverId);
  assert.equal((await fetch(base+'/',{headers:{cookie:driverCookie},redirect:'manual'})).status,200,'driver launch remains the existing cockpit');
  assert.equal((await fetch(base+'/api/hq/report-workbook?download=1',{headers:{cookie:driverCookie}})).status,403);
