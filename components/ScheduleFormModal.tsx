@@ -18,6 +18,7 @@ import {
 import { haptics } from '@/utils/haptics';
 
 interface ScheduleFormModalProps {
+  driverId?:string;
   isOpen: boolean;
   onClose: () => void;
   onSave: (newSchedule: ScheduleItem) => void | Promise<void>;
@@ -112,7 +113,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   isOpen,
   onClose,
   onSave,
-  initialDate, existing, initialPlate,
+  driverId, initialDate, existing, initialPlate,
   presets,
   vehicleNo = '4호차',
   passengerName,
@@ -238,10 +239,21 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
       setVehicle('');
       setVehicles([]);
       const controller=new AbortController();
+      const cacheKey='cockpit:fleet:'+driverId;
       fetch('/api/driver/schedules',{cache:'no-store',signal:controller.signal})
-        .then(async r=>{if(!r.ok) throw Error(); return r.json();})
-        .then(({vehicles:list})=>{
-          if(controller.signal.aborted) return;
+        .catch(()=>{
+          if(!driverId || controller.signal.aborted)throw Error();
+          return null;
+        })
+        .then(async response=>{
+          if(response && !response.ok)throw Error();
+          const list:typeof vehicles=response ? (await response.json()).vehicles : JSON.parse(localStorage.getItem(cacheKey)||'null');
+          if(controller.signal.aborted)return;
+          if(!Array.isArray(list))throw Error();
+          if(response && driverId){
+            try{localStorage.setItem(cacheKey,JSON.stringify(list.map(({uuid,plate,model})=>({uuid,plate,model}))));}
+            catch{/* Online selection still works without a cache. */}
+          }
           setVehicles(list);
           setVehicle(existing?.vehicle_id || list.find((v:{plate:string})=>
             v.plate.replace(/\s/g,'')===initialPlate?.replace(/\s/g,''))?.uuid || '');
@@ -254,7 +266,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
       setSaveError('');
       return ()=>controller.abort();
     }
-  }, [isOpen, initialDate, existing, initialPlate, passengerName]);
+  }, [isOpen, driverId, initialDate, existing, initialPlate, passengerName]);
 
   if (!isOpen || !mounted) return null;
 

@@ -10,6 +10,7 @@ export interface ClientSessionInfo {
   isRepresentative?: boolean;
   reportDevice?:boolean;
   driverId?:string;
+  expiresAt?:number;
   userId?: string;
   driverName?: string;
   vehicleNo?: string;
@@ -61,6 +62,7 @@ export async function ensureClientAuth(
           role: data.session.role,
           reportDevice:data.session.reportDevice===true,
           driverId:data.session.driverId,
+          expiresAt:data.session.expiresAt,
           isRepresentative: data.session.isRepresentative === true,
           userId: data.session.userId,
           driverName: data.session.driverName,

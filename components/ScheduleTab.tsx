@@ -1,5 +1,5 @@
 'use client';
-import { createRetryableJsonMutation } from '@/utils/retryableJsonMutation';
+import { stage, sendWrite, forget } from '@/utils/driverOutbox';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { DriverProfile, LocationPreset } from '@/types';
@@ -165,17 +165,21 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     try {
       if (!profile.driverId) throw Error('기사 정보를 확인한 뒤 다시 시도해 주세요.');
       setScheduleSaveError('');
-      const response=await scheduleMutation.send('/api/driver/schedules',{
+      const item=stage({kind:'schedule',body:{
         ...newSchedule,driver_id:profile.driverId,id:editingSchedule?.id || undefined,
         version:editingSchedule?.version,
-      });
-      const result=await response.json();
-      if(!response.ok || !result.schedule) throw Error(result.error || '일정을 저장하지 못했습니다.');
+      }});
+      const result=await sendWrite(item,true);
+      if(result.state==='blocked'){
+        forget(item);
+        throw Error(result.message || '일정을 저장하지 못했습니다.');
+      }
+      setPreviews(prev=>prev.filter(s=>s!==editingSchedule));
+      if(result.state!=='saved' || !result.schedule)return;
+      const saved=result.schedule;
       readSequence.current++;
       setSelectedDateFilter(newSchedule.date);
-      setSchedules(prev=>sortSchedulesChronologically([result.schedule,...prev.filter(s=>s.id!==result.schedule.id)]));
-      setPreviews(prev=>prev.filter(s=>s!==editingSchedule));
-      window.dispatchEvent(new Event('vip_hq_schedules_updated'));
+      setSchedules(prev=>sortSchedulesChronologically([saved,...prev.filter(s=>s.id!==saved.id)]));
     } catch (err) {
       setScheduleSaveError(err instanceof Error ? err.message : '저장 결과를 확인하지 못했습니다.');
       throw err;
@@ -184,7 +188,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   // Vehicle Isolation & Fleet Switcher State (Dev Mode enables switching between vehicles & All)
   const initialVehicle = profile.vehicleNo?.match(/(\d+호차)/)?.[1] || '4호차';
-  const scheduleMutation=React.useMemo(()=>createRetryableJsonMutation('cockpit_pending_schedule_edit_'+profile.driverId),[profile.driverId]);
   const [selectedVehicleFilter, setSelectedVehicleFilter] = useState<string>(initialVehicle);
   const [availableVehicles, setAvailableVehicles] = useState<string[]>(['1호차', '2호차', '4호차', '8호차']);
   const [vehicleCounts, setVehicleCounts] = useState<Record<string, number>>({
@@ -765,7 +768,6 @@ ${scheduleItemsFormatted}`;
         <strong>저장 전 · {item.date} {item.pickup_time}</strong><br/>{item.origin_name} → {item.destination_name} · 확인하기
       </button>)}
       {scheduleSaveError && <p role="alert" className="p-3 text-sm text-rose-600">{scheduleSaveError}</p>}
-      {scheduleMutation.hasPending && <button type="button" className="rounded-xl border p-3 text-sm text-blue-700" onClick={async()=>{try{const response=await scheduleMutation.retry();const data=await response.json();if(!response.ok)throw new Error(data.error || '저장 결과를 확인하지 못했습니다.');window.location.reload();}catch(error){setScheduleSaveError(error instanceof Error?error.message:'저장 결과를 확인하지 못했습니다.');}}}>이전 일정 저장 결과 확인</button>}
       {/* For multi-stop VIP services the driver must select the actual journey first. */}
       {legSelection && (
         <DriverLegPickerModal
@@ -1319,6 +1321,7 @@ ${scheduleItemsFormatted}`;
 
       {/* 5. Schedule Form Modal (New Manual / Voice Schedule Addition) */}
       <ScheduleFormModal
+        driverId={profile.driverId}
         isOpen={isScheduleFormModalOpen}
         onClose={() => setIsScheduleFormModalOpen(false)}
         existing={editingSchedule}

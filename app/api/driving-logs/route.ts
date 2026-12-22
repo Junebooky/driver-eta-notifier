@@ -391,6 +391,14 @@ export async function POST(req: NextRequest) {
       status = '검토 대기',
     } = body;
 
+    const queued=req.headers.get('x-driver-queue')==='1';
+    const revision=queued ? req.headers.get('idempotency-key') : null;
+    if(queued && (auth.session.role!=='driver' || auth.session.reportDevice || !driverId ||
+        auth.session.driverId!==driverId || status!=='draft')){
+      return NextResponse.json({ok:false,error:'본인 계정의 초안만 동기화할 수 있습니다.'},{status:403});
+    }
+    if(queued && (!isValidUuid(revision || '') || !Number.isFinite(body.queuedAt)))
+      return NextResponse.json({ok:false,error:'전송 정보를 확인해 주세요.'},{status:400});
     if(!normalizeDateToIso(drivingDate))return NextResponse.json({ok:false,error:'운행 날짜를 확인해 주세요.'},{status:400});
     if((clockIn && !normalizeTimeHHmm(clockIn)) || (clockOut && !normalizeTimeHHmm(clockOut)))return NextResponse.json({ok:false,error:'출퇴근 시간을 확인해 주세요.'},{status:400});
     // 1. Role & Identity Enforcement
@@ -569,6 +577,11 @@ export async function POST(req: NextRequest) {
     const existing=previous.data;
     if(existing && auth.session.role==='driver' && ['승인 완료','검토 중'].includes(existing.status))return NextResponse.json({ok:false,error:'이미 검토 중이거나 승인된 운행일지입니다.'},{status:403});
     if(existing && status==='draft' && existing.status!=='draft')return NextResponse.json({ok:false,error:'이미 제출한 일지를 임시 저장으로 변경할 수 없습니다.'},{status:409});
+    const conflict=()=>NextResponse.json({ok:false,error:'서버의 일지가 변경되었습니다. 최신 일지와 대기 내용을 확인해 주세요.'},{status:409});
+    if(queued && existing){
+      if(existing.meta?.driverRevision===revision)return NextResponse.json({ok:true,log:{id:existing.id}});
+      if(Date.parse(existing.updated_at)>body.queuedAt+30000)return conflict();
+    }
     const targetRowId=existing?.id || (isValidUuid(id)?id:crypto.randomUUID());
     // A background navigation append preserves stops; a deliberate final edit or explicit replaceStops may delete/reorder them.
     const existingDraftStops = !replaceStops && status==='draft' && Array.isArray(existing?.stops)?existing.stops:[];
@@ -597,6 +610,7 @@ export async function POST(req: NextRequest) {
       id: targetRowId,
       meta: {
         ...(existing?.meta || {}),
+        driverRevision:revision,
         passengerName: profilePassenger.passengerName,
         passengerSource: 'driver_profile',
         custodyId: verifiedCustody?.id || null,
@@ -636,11 +650,13 @@ export async function POST(req: NextRequest) {
     };
 
     // Insert or update in cockpit.driving_logs
-    const { data: savedRow, error: saveErr } = await supabaseAdmin
-      .from('driving_logs')
-      .upsert(insertPayload, { onConflict: 'id' })
-      .select('*')
-      .single();
+    const logs=supabaseAdmin.from('driving_logs');
+    // A queued draft may never replace a concurrent submission.
+    const write=!queued ? logs.upsert(insertPayload,{onConflict:'id'})
+      : existing ? logs.update(insertPayload).eq('id',existing.id).eq('status','draft').eq('updated_at',existing.updated_at)
+      : logs.insert(insertPayload);
+    const {data:savedRow,error:saveErr}=await write.select('*').single();
+    if(queued && (saveErr?.code==='23505' || saveErr?.code==='PGRST116'))return conflict();
 
     if (saveErr) {
       console.error('[DrivingLogs POST] DB Save Error:', saveErr);

@@ -10,7 +10,7 @@ const driverId='a0000000-0000-4000-8000-000000000001';
 const deviceSecret=randomBytes(32).toString('base64url'),deviceHash=createHash('sha256').update(deviceSecret).digest('hex');let deviceRevoked=false;
 const revoked=new Set(),sessions=new Map(),refreshes=new Map(),attempts=new Map();
 const vehicleId='a0000000-0000-4000-8000-000000000009';
-let driverTrip;
+let driverTrip, draftRow, draftWrites=0;
 const fixtureDriver={id:driverId,driver_name:'격리 테스트 기사',vehicle_no:'테스트호차',car_number:'테스트번호',driver_meta:{status:'active'}};
 function issue(role,oldSession,ttl=3600){
  const representative=role==='representative',hq=role==='hq_admin'||representative;
@@ -55,6 +55,14 @@ const provider=createServer(async(req,res)=>{
   const session=sessions.get(body.p_session_id);return json(200,Boolean(session&&session.user.id===body.p_user_id&&!revoked.has(body.p_session_id)));
  }
  if(url.pathname==='/rest/v1/revoked_auth_sessions'&&req.method==='POST'){revoked.add(body.session_id);return json(201,[]);}
+ if(url.pathname==='/rest/v1/driving_logs'){
+  if(req.method==='GET')return json(200,draftRow?[draftRow]:[]);
+  if(req.method==='PATCH' && (url.searchParams.get('status')!=='eq.draft' ||
+    url.searchParams.get('updated_at')!=='eq.'+draftRow.updated_at))return json(406,{code:'PGRST116'});
+  draftRow=body;
+  draftWrites++;
+  return json(201,draftRow);
+ }
  if(url.pathname==='/rest/v1/drivers')return json(200,url.searchParams.get('id')===`eq.${driverId}`?[fixtureDriver]:[]);
  if(url.pathname==='/rest/v1/vehicles')return json(200,[{id:vehicleId,plate:'123가 4567',organization_id:'vip_limousine_korea',model:'테스트 차량'}]);
  if(url.pathname==='/rest/v1/dispatch_requests')return json(200,[]);
@@ -188,6 +196,24 @@ try{
   assert.equal(view.isAcknowledged,true);
  }
  console.log('PASS driver-created trip visible to owner and HQ');
+ const draft={driverId,drivingDate:trip.date,notes:'메모',status:'draft',stops:[],queuedAt:Date.now()};
+ const queuedHeaders={'x-driver-queue':'1','idempotency-key':randomUUID(),origin:base};
+ const saveDraft=(body,session=driverCookie)=>post('/api/driving-logs',body,session,queuedHeaders);
+ assert.equal((await saveDraft(draft,cookie)).status,403);
+ assert.equal((await saveDraft({...draft,driverId:randomUUID()})).status,403);
+ assert.equal((await saveDraft({...draft,status:'submitted'})).status,403);
+ const createdDraft=await saveDraft(draft);
+ assert.equal(createdDraft.status,200,await createdDraft.clone().text());
+ assert.equal((await saveDraft(draft)).status,200);
+ assert.equal(draftWrites,1);
+ queuedHeaders['idempotency-key']=randomUUID();
+ assert.equal((await saveDraft({...draft,queuedAt:Date.now()-60000})).status,409);
+ assert.equal((await saveDraft({...draft,notes:'수정'})).status,200);
+ assert.equal(draftRow.notes,'수정');
+ draftRow.status='검토 대기';
+ assert.equal((await saveDraft(draft)).status,409);
+ assert.equal(draftWrites,2);
+ console.log('PASS queued drafts: owner, replay, stale edit, conditional update and submission protection');
  await assertRepresentativeRedirect(driverCookie);
  await assertRepresentativeRedirect('cockpit_session=invalid-token');
  const own=await(await fetch(base+'/api/driver?vehicle_no=another-driver',{headers:{cookie:driverCookie}})).json();assert.equal(own.driver.id,driverId);

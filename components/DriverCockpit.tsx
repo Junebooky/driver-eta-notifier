@@ -1,4 +1,5 @@
 'use client';
+import { DriverSyncStatus } from './DriverSyncStatus';
 import { useTenantPresentation } from '@/components/taas/TenantPresentation';
 
 import { getKstTodayDateStr } from '@/utils/dispatchConflictDetector';
@@ -1738,6 +1739,7 @@ export default function DriverCockpit() {
         />
 
         {/* Add to Home Screen Guidance Banner */}
+        {profile.driverId && <DriverSyncStatus key={profile.driverId} driver={profile.driverId} />}
         <A2HSBanner />
 
         {/* Tab View Switch: [운행 대시보드] vs [배차 스케줄] */}

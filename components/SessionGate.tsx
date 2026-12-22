@@ -13,7 +13,15 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if(brand||pathname==='/driver/connect'||pathname==='/report')return;
     let active = true;
-    const check=()=>ensureClientAuth(undefined, undefined, {force:true}).then(session => { if (active) setChecked({ path: pathname, session }); });
+    let validUntil=0;
+    const check=async()=>{
+      if(!navigator.onLine && Date.now()<validUntil)return;
+      const session=await ensureClientAuth(undefined, undefined, {force:true});
+      if(!active)return;
+      validUntil=session.authenticated && session.role==='driver' && !session.reportDevice
+        ? (session.expiresAt || 0)*1000 : 0;
+      setChecked({path:pathname,session});
+    };
     void check();
     const visibleCheck = () => { if (document.visibilityState !== 'hidden') void check(); };
     const timer=setInterval(visibleCheck,60_000);
