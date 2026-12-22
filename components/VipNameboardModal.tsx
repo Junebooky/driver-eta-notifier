@@ -154,11 +154,12 @@ function OpenAirportPicket({onClose,defaultGuestName,brandTitle}: Required<Omit<
                 <button key={value} type="button" aria-pressed={mode===value} onClick={()=>{haptics.selection();setMode(value);}}
                   className={`min-h-9 rounded-xl text-xs font-extrabold ${mode===value?'bg-[#1E60F3] text-white':'text-slate-600'}`}>{label}</button>)}
             </div>
-            <button type="button" onClick={openFull} aria-label="피켓 미리보기 전체화면으로 열기"
-              className="relative block h-36 w-full overflow-hidden rounded-2xl border border-slate-200/50 shadow-sm">
+            <div className="relative h-36 w-full overflow-hidden rounded-2xl border border-slate-200/50 shadow-sm">
               <VipPicketBoard {...board}/>
-              <span className="absolute bottom-2 right-2 rounded-md bg-slate-800/80 px-2 py-1 text-[10px] text-white">미리보기 <Maximize2 className="inline size-3"/></span>
-            </button>
+              <button type="button" onClick={openFull} aria-label="피켓 미리보기 전체화면으로 열기" className="absolute inset-0 w-full cursor-pointer">
+                <span className="absolute bottom-2 right-2 rounded-md bg-slate-800/80 px-2 py-1 text-[10px] text-white">미리보기 <Maximize2 className="inline size-3"/></span>
+              </button>
+            </div>
             <div className="space-y-3 rounded-2xl border border-slate-100 bg-white p-4">
               <div><span className="block text-[11px] font-bold text-slate-500 mb-1.5">호칭 선택</span>
                 <div className="grid grid-cols-5 gap-1.5">{HONORIFICS.map(h=><button key={h||'none'} type="button" aria-pressed={honorific===h}
