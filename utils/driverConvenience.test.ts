@@ -9,6 +9,8 @@ import {
   formatVipNameboardText,
   matchFieldKnowledgeForPlace,
   normalizePlateKey,
+  isDrivingLogIsoDate,
+  isPriorVehicleOdometer,
   VIP_GUEST_PHRASE_CARDS,
 } from './driverConvenience';
 import type { FieldKnowledgeItem } from '@/types/fieldKnowledge';
@@ -21,6 +23,22 @@ test('normalizePlateKey normalizes real plates and rejects placeholders', () => 
   assert.equal(normalizePlateKey('미배정'), '');
   assert.equal(normalizePlateKey(''), '');
   assert.equal(normalizePlateKey('G90'), '');
+});
+
+test('previous odometer suggestions require the same vehicle, strictly earlier valid date and integer mileage', () => {
+  const row = { vehiclePlate: '116허 1336', endKm: 15048, drivingDate: '2026-12-16', shortDate: '12/16' };
+  assert.equal(isPriorVehicleOdometer(row, '116허1336', '2026-12-17'), true);
+  assert.equal(isPriorVehicleOdometer(row, '116허1337', '2026-12-17'), false);
+  assert.equal(isPriorVehicleOdometer(row, '미배정', '2026-12-17'), false);
+  assert.equal(isPriorVehicleOdometer(row, '116허1336', '2026-12-16'), false);
+  assert.equal(isPriorVehicleOdometer(row, '116허1336', '2026-12-15'), false);
+  assert.equal(isPriorVehicleOdometer({...row, drivingDate: '2026-02-30'}, '116허1336', '2026-12-17'), false);
+  for (const endKm of [0, -1, Infinity, NaN, 15.5, '15048']) {
+    assert.equal(isPriorVehicleOdometer({...row, endKm}, '116허1336', '2026-12-17'), false);
+  }
+  assert.equal(isDrivingLogIsoDate('2024-02-29'), true);
+  assert.equal(isDrivingLogIsoDate('2026-02-29'), false);
+  assert.equal(isDrivingLogIsoDate('2026-12-1'), false);
 });
 
 test('formatCurrentKstHHmm formats UTC date in Asia/Seoul timezone', () => {
@@ -107,12 +125,16 @@ test('Vehicle-scoped odometer lookup and driver convenience UI contracts', () =>
 
   const routeSrc = fs.readFileSync(path.join(root, 'app/api/driving-logs/route.ts'), 'utf8');
   assert.match(routeSrc, /lastOdometerForPlate/);
+  assert.match(routeSrc, /priorQuery\.lt\('driving_date', excludeDate\)/);
   assert.match(routeSrc, /normalizePlateKey\(r\.vehicle_plate\)\s*!==\s*targetKey/);
   // Privacy guard: vehicle odometer lookup only selects plate, end_km, date — never customer/stops
   assert.match(routeSrc, /\.select\('vehicle_plate, end_km, driving_date, updated_at'\)/);
 
   const modalSrc = fs.readFileSync(path.join(root, 'components/DrivingLogModal.tsx'), 'utf8');
   assert.match(modalSrc, /lastVehicleOdometer && !logData\.startKm/);
+  assert.match(modalSrc, /lastOdometerResult\?\.scope === odometerScope/);
+  assert.match(modalSrc, /if \(abort\.signal\.aborted\) return/);
+  assert.match(modalSrc, /if \(!lastVehicleOdometer \|\| logData\.startKm\) return/);
   assert.match(modalSrc, /원탭 단계 기록/);
   assert.match(modalSrc, /본사에서 운행일지 보완을 요청했습니다/);
 
