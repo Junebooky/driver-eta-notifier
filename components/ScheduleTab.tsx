@@ -1,19 +1,19 @@
 'use client';
-import { createRetryableJsonMutation } from '@/utils/retryableJsonMutation';
+import { stage, sendWrite, forget } from '@/utils/driverOutbox';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { DriverProfile, LocationPreset } from '@/types';
-import { ScheduleItem, CONFIRMED_FERRARI_SCHEDULES, scheduleToPresets, sortSchedulesChronologically } from '@/data/ferrariSchedules';
+import { ScheduleItem, scheduleToPresets, sortSchedulesChronologically } from '@/data/ferrariSchedules';
 export { sortSchedulesChronologically };
 import { ScheduleCard } from '@/components/ScheduleCard';
-import { EditScheduleModal } from '@/components/EditScheduleModal';
+import { canEditDriverSchedule } from '@/utils/driverSchedule';
 import { ScheduleFormModal } from '@/components/ScheduleFormModal';
 import { Camera, Send, AlertCircle, Sparkles, RefreshCw, Bot, Copy, Check, X, Plus, CalendarPlus } from 'lucide-react';
 import { haptics } from '@/utils/haptics';
 import { ENABLE_DEV_FLEET_SWITCHER, FLEET_PRESET_DRIVERS } from '@/utils/constants';
 import { generateNameCandidates } from '@/utils/nameMatcher';
 import { parseVehicleDetails } from '@/components/ProfileModal';
-import { ensureClientAuth } from '@/utils/cockpitClientAuth';
+
 import type { DriverEventFavorite, DriverEventLeg } from '@/utils/driverEventFavorites';
 import { DriverLegPickerModal, type DriverLegAction } from '@/components/driver/DriverLegPickerModal';
 
@@ -102,6 +102,7 @@ interface ScheduleTabProps {
   onRefreshEventFavorites?: () => void;
   onLoadEventLeg?: (route: DriverEventLeg) => void;
   onOpenProfileModal: () => void;
+  onOpenLog?: (item:ScheduleItem)=>void;
   onSelectRouteForCockpit: (origin: LocationPreset, destination: LocationPreset, schedule?: ScheduleItem) => void;
   onOpenPredictionForSchedule: (schedule: ScheduleItem, leg?: DriverEventLeg) => void;
   onNavigateForSchedule: (schedule: ScheduleItem, leg?: DriverEventLeg) => void;
@@ -118,7 +119,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   onRefreshEventFavorites,
   onLoadEventLeg,
   onOpenProfileModal,
-  onSelectRouteForCockpit,
+  onOpenLog, onSelectRouteForCockpit,
   onOpenPredictionForSchedule,
   onNavigateForSchedule,
   onOpenFlightModal,
@@ -133,12 +134,14 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     (item.adminWaypoints?.length || 0) > 0 ||
     (item.waypoints?.length || 0) > 0;
   const [scheduleSaveError,setScheduleSaveError]=useState('');
-  const [scheduleTitle, setScheduleTitle] = useState<string>('페라리 VIP 의전 배차표');
+  const [scheduleTitle, setScheduleTitle] = useState<string>('내 운행 일정');
   const [inputText, setInputText] = useState('');
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>('all');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [editingSchedule, setEditingSchedule] = useState<ScheduleItem | null>(null);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [previews,setPreviews]=useState<ScheduleItem[]>([]);
+  const [syncWarning,setSyncWarning]=useState('');
+  const readSequence=useRef(0);
   const [copilotResponse, setCopilotResponse] = useState<{
     query: string;
     reply: string;
@@ -153,33 +156,30 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   const handleOpenScheduleFormModal = (dateStr?: string) => {
     haptics.lightTap();
+    setEditingSchedule(null);
     setScheduleFormInitialDate(dateStr);
     setIsScheduleFormModalOpen(true);
   };
 
   const handleSaveNewSchedule = async (newSchedule: ScheduleItem) => {
     try {
-      const response = await scheduleMutation.send('/api/schedules', {
-          vehicle_no: newSchedule.vehicle_no,
-          date: newSchedule.date,
-          pickup_time: newSchedule.pickup_time,
-          time_display: newSchedule.time_display,
-          origin: newSchedule.origin_name,
-          origin_address: newSchedule.origin_address,
-          origin_lat: newSchedule.origin_lat,
-          origin_lng: newSchedule.origin_lng,
-          destination: newSchedule.destination_name,
-          destination_address: newSchedule.destination_address,
-          destination_lat: newSchedule.destination_lat,
-          destination_lng: newSchedule.destination_lng,
-          passenger_name: newSchedule.passenger,
-          flight_number: newSchedule.flight,
-          protocol_notes: newSchedule.notes,
-          status: newSchedule.status,
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || '일정을 저장하지 못했습니다.');
-      setSchedules(prev => sortSchedulesChronologically([result.schedule || newSchedule,...prev.filter(s => s.id !== newSchedule.id)]));
+      if (!profile.driverId) throw Error('기사 정보를 확인한 뒤 다시 시도해 주세요.');
+      setScheduleSaveError('');
+      const item=stage({kind:'schedule',body:{
+        ...newSchedule,driver_id:profile.driverId,id:editingSchedule?.id || undefined,
+        version:editingSchedule?.version,
+      }});
+      const result=await sendWrite(item,true);
+      if(result.state==='blocked'){
+        forget(item);
+        throw Error(result.message || '일정을 저장하지 못했습니다.');
+      }
+      setPreviews(prev=>prev.filter(s=>s!==editingSchedule));
+      if(result.state!=='saved' || !result.schedule)return;
+      const saved=result.schedule;
+      readSequence.current++;
+      setSelectedDateFilter(newSchedule.date);
+      setSchedules(prev=>sortSchedulesChronologically([saved,...prev.filter(s=>s.id!==saved.id)]));
     } catch (err) {
       setScheduleSaveError(err instanceof Error ? err.message : '저장 결과를 확인하지 못했습니다.');
       throw err;
@@ -188,7 +188,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   // Vehicle Isolation & Fleet Switcher State (Dev Mode enables switching between vehicles & All)
   const initialVehicle = profile.vehicleNo?.match(/(\d+호차)/)?.[1] || '4호차';
-  const [scheduleMutation]=useState(()=>createRetryableJsonMutation('cockpit_pending_schedule_edit'));
   const [selectedVehicleFilter, setSelectedVehicleFilter] = useState<string>(initialVehicle);
   const [availableVehicles, setAvailableVehicles] = useState<string[]>(['1호차', '2호차', '4호차', '8호차']);
   const [vehicleCounts, setVehicleCounts] = useState<Record<string, number>>({
@@ -199,112 +198,28 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     'all': 0,
   });
 
-  const fetchCounts = useCallback(async () => {
-    try {
-      await ensureClientAuth('driver', { driverName: profile.driverName, vehicleNo: profile.vehicleNo });
-      const [schedRes, driverRes] = await Promise.all([
-        fetch('/api/schedules?vehicle_no=all&include_cancelled=1', { cache: 'no-store' }),
-        fetch('/api/driver?all=true', { cache: 'no-store' }),
-      ]);
-
-      const vehicleSet = new Set<string>(['1호차', '2호차', '4호차', '8호차']);
-      const currentHocha = profile.vehicleNo?.match(/(\d+호차)/)?.[1];
-      if (currentHocha) vehicleSet.add(currentHocha);
-
-      const counts: Record<string, number> = {
-        '1호차': 0,
-        '2호차': 0,
-        '4호차': 0,
-        '8호차': 0,
-        all: 0,
-      };
-
-      const isValidVehicleTab = (val?: string | null) => {
-        if (!val) return false;
-        const t = val.trim();
-        return Boolean(t && t !== '미배정' && t !== 'unassigned');
-      };
-
-      if (schedRes.ok) {
-        const data = await schedRes.json();
-        if (data.schedules) {
-          counts.all = data.schedules.length;
-          data.schedules.forEach((s: ScheduleItem) => {
-            const v = (s.vehicle_no || '').trim();
-            if (!isValidVehicleTab(v)) return;
-            vehicleSet.add(v);
-            counts[v] = (counts[v] || 0) + 1;
-
-            // Also attribute to dedicated Fleet Hocha if dispatched by plate/driver name (e.g., '윤태준' -> '4호차')
-            if (s.driver_name) {
-              const matchedHocha = FLEET_PRESET_DRIVERS.find(
-                (p) => p.driverName === s.driver_name && p.vehicleNo !== v
-              );
-              if (matchedHocha) {
-                counts[matchedHocha.vehicleNo] = (counts[matchedHocha.vehicleNo] || 0) + 1;
-              }
-            }
-          });
-        }
-      }
-
-      if (driverRes.ok) {
-        const dData = await driverRes.json();
-        if (Array.isArray(dData.drivers)) {
-          dData.drivers.forEach((d: any) => {
-            if (isValidVehicleTab(d.vehicle_no)) {
-              vehicleSet.add(d.vehicle_no);
-              if (counts[d.vehicle_no] === undefined) {
-                counts[d.vehicle_no] = 0;
-              }
-            }
-          });
-        }
-      }
-
-      const sortedVehicles = Array.from(vehicleSet).sort((a, b) => {
-        const isHochaA = a.endsWith('호차');
-        const isHochaB = b.endsWith('호차');
-        if (isHochaA && !isHochaB) return -1;
-        if (!isHochaA && isHochaB) return 1;
-        const numA = parseInt(a.replace(/\D/g, ''), 10) || 999;
-        const numB = parseInt(b.replace(/\D/g, ''), 10) || 999;
-        return numA - numB;
-      });
-
-      setAvailableVehicles(sortedVehicles);
-      setVehicleCounts(counts);
-    } catch (err) {
-      console.warn('Failed to fetch schedule counts:', err);
-    }
-  }, [profile.vehicleNo]);
+  useEffect(()=>{
+    const counts:Record<string,number>={all:schedules.length};
+    for(const item of schedules) if(item.vehicle_no) counts[item.vehicle_no]=(counts[item.vehicle_no]||0)+1;
+    setVehicleCounts(counts);
+    setAvailableVehicles(Object.keys(counts).filter(v=>v!=='all'));
+  },[schedules]);
 
   const fetchSchedulesForVehicle = useCallback(async (vNo: string) => {
+    const seq=++readSequence.current;
     try {
-      await ensureClientAuth('driver', { driverName: profile.driverName, vehicleNo: profile.vehicleNo });
-      const res = await fetch(
-        `/api/schedules?vehicle_no=${encodeURIComponent(vNo)}&include_cancelled=1`,
-        { cache: 'no-store' }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        if (data.schedules) {
-          setSchedules(sortSchedulesChronologically(data.schedules));
-          if (vNo === 'all') {
-            setScheduleTitle('전체 호차 통합 관제 배차표');
-          } else {
-            setScheduleTitle(`${vNo} 확정 의전 배차 스케줄`);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('Failed to fetch schedules from API:', err);
+      const res=await fetch('/api/schedules?include_cancelled=1',{cache:'no-store'});
+      if(!res.ok) throw Error();
+      const data=await res.json();
+      if(seq!==readSequence.current) return;
+      if(!Array.isArray(data.schedules)) throw Error();
+      setSchedules(sortSchedulesChronologically(data.schedules));
+      setSyncWarning('');
+      setScheduleTitle('내 운행 일정');
+    } catch {
+      if(seq===readSequence.current)setSyncWarning('최신 일정을 불러오지 못했습니다. 연결 후 다시 확인해 주세요.');
     }
   }, []);
-
-  useEffect(() => {
-    fetchCounts();
-  }, [fetchCounts]);
 
   useEffect(() => {
     const activeTargetVehicle = !ENABLE_DEV_FLEET_SWITCHER
@@ -319,7 +234,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     const syncDriverSchedules = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fetchSchedulesForVehicle(activeTargetVehicle);
-      fetchCounts();
+
     };
 
     const intervalId = window.setInterval(syncDriverSchedules, 8000);
@@ -333,7 +248,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       document.removeEventListener('visibilitychange', syncDriverSchedules);
       window.removeEventListener('vip_hq_schedules_updated', syncDriverSchedules);
     };
-  }, [selectedVehicleFilter, profile.vehicleNo, profile.carNumber, fetchSchedulesForVehicle, fetchCounts]);
+  }, [selectedVehicleFilter, profile.vehicleNo, profile.carNumber, fetchSchedulesForVehicle]);
 
   // Copilot Thinking & Typewriter States
   const [thinkingStep, setThinkingStep] = useState<number | null>(null);
@@ -510,10 +425,10 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
     const vehicleDetails = parseVehicleDetails(profile.vehicleNo);
     const hochaStr = vehicleDetails.hocha ? `${vehicleDetails.hocha}호차` : (profile.vehicleNo || '4호차');
-    const plateNo = vehicleDetails.plateNumber || profile.carNumber || '142호 7811';
-    const plateLast4 = vehicleDetails.plateBack || (plateNo ? plateNo.replace(/\D/g, '').slice(-4) : '7811');
-    const driverName = profile.driverName || '윤태준';
-    const mobile = profile.phone || profile.mobile || '010-6348-8726';
+    const plateNo = vehicleDetails.plateNumber || profile.carNumber || '';
+    const plateLast4 = vehicleDetails.plateBack || (plateNo ? plateNo.replace(/\D/g, '').slice(-4) : '');
+    const driverName = profile.driverName || '';
+    const mobile = profile.phone || profile.mobile || '';
     const nameCandidates = generateNameCandidates(driverName);
 
     const allParsedSchedules: Array<{
@@ -551,12 +466,13 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           }),
         });
 
+        if (!res.ok) throw Error((await res.json().catch(()=>null))?.error || '배차표를 읽지 못했습니다.');
         if (res.ok) {
           const data = await res.json();
           if (data.success && Array.isArray(data.schedules)) {
             data.schedules.forEach((s: any) => {
               const exists = allParsedSchedules.some(
-                (ex) => ex.date === s.date && ex.pickup_time.slice(0, 5) === s.pickup_time.slice(0, 5)
+                (ex) => ex.date === s.date && ex.pickup_time.slice(0, 5) === s.pickup_time.slice(0, 5) && ex.origin_name===s.origin_name && ex.destination_name===s.destination_name
               );
               if (!exists) {
                 allParsedSchedules.push(s);
@@ -598,15 +514,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       setIsAnalyzingSchedule(false);
       setScheduleAnalysisCompleted(false);
 
-      // Refresh SSOT from Supabase (Auto-switch view to uploaded hocha if not viewing all)
-      if (selectedVehicleFilter !== 'all' && selectedVehicleFilter !== hochaStr) {
-        setSelectedVehicleFilter(hochaStr);
-        await fetchSchedulesForVehicle(hochaStr);
-      } else {
-        await fetchSchedulesForVehicle(selectedVehicleFilter);
-      }
-      await fetchCounts();
-
       if (allParsedSchedules.length > 0) {
         const scheduleItemsFormatted = allParsedSchedules
           .sort((a, b) => a.date.localeCompare(b.date) || a.pickup_time.localeCompare(b.pickup_time))
@@ -617,13 +524,17 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           })
           .join('\n\n');
 
-        const replyText = `📋 배차 일정 동기화 완료
-${driverName} 기사님(${hochaStr} · ${plateNo})의 의전 일정 총 ${allParsedSchedules.length}건이 정리되었습니다.
-
-${scheduleItemsFormatted}`.trim();
-
+        const candidates=allParsedSchedules.map(s=>({
+          ...s,id:'',dateLabel:s.date,time_display:s.pickup_time,passenger:s.passenger_name||'',
+          flight:s.flight_no||'',notes:s.notes||'',dropoff_time:s.dropoff_time||null,
+          end_time:s.dropoff_time||undefined,status:'pending',origin_preset_id:'',destination_preset_id:'',
+        } as ScheduleItem));
+        setPreviews(prev=>[...prev,...candidates]);
+        setIsCopilotOpen(false);
+        const replyText = `분석한 일정 ${candidates.length}건을 확인한 뒤 각각 저장해 주세요.
+${scheduleItemsFormatted}`;
         setCopilotResponse({
-          query: totalFiles > 1 ? `배차표 ${totalFiles}건 일괄 동기화 완료` : `배차표 분석 완료`,
+          query: totalFiles > 1 ? `배차표 ${totalFiles}건 분석 완료` : `배차표 분석 완료`,
           reply: replyText,
           type: 'schedule_parse',
         });
@@ -777,19 +688,6 @@ ${scheduleItemsFormatted}`.trim();
     }
   };
 
-  // One-click Ferrari 4-day sample loader
-  const handleLoadDemoSchedules = () => {
-    haptics.heavyTap();
-    setSchedules(sortSchedulesChronologically(CONFIRMED_FERRARI_SCHEDULES));
-  };
-
-  // Reset to empty state
-  const handleResetSchedules = () => {
-    haptics.lightTap();
-    setSchedules([]);
-    setSelectedDateFilter('all');
-  };
-
   // Driver Acknowledgment handler
   const handleAcknowledgeSchedule = async (item: ScheduleItem) => {
     try {
@@ -864,8 +762,12 @@ ${scheduleItemsFormatted}`.trim();
 
   return (
     <div className="w-full min-h-[calc(100dvh-130px)] flex flex-col justify-between relative pb-6 select-none">
+      {syncWarning && <p role="alert" className="p-3 text-sm text-amber-700">{syncWarning}</p>}
+      {previews.map((item,i)=><button type="button" key={i} onClick={()=>{setEditingSchedule(item);setIsScheduleFormModalOpen(true);}}
+        className="mb-2 rounded-2xl bg-slate-50 p-4 text-left text-sm text-slate-700">
+        <strong>저장 전 · {item.date} {item.pickup_time}</strong><br/>{item.origin_name} → {item.destination_name} · 확인하기
+      </button>)}
       {scheduleSaveError && <p role="alert" className="p-3 text-sm text-rose-600">{scheduleSaveError}</p>}
-      {scheduleMutation.hasPending && <button type="button" className="rounded-xl border p-3 text-sm text-blue-700" onClick={async()=>{try{const response=await scheduleMutation.retry();const data=await response.json();if(!response.ok)throw new Error(data.error || '저장 결과를 확인하지 못했습니다.');window.location.reload();}catch(error){setScheduleSaveError(error instanceof Error?error.message:'저장 결과를 확인하지 못했습니다.');}}}>이전 일정 저장 결과 확인</button>}
       {/* For multi-stop VIP services the driver must select the actual journey first. */}
       {legSelection && (
         <DriverLegPickerModal
@@ -1050,13 +952,13 @@ ${scheduleItemsFormatted}`.trim();
 
           {/* Typography */}
           <h2 className="text-xl font-bold text-slate-900 tracking-tight mt-6">
-            배정된 일정이 없습니다 ✨
+            {syncWarning?'일정 확인 필요':'등록된 일정이 없습니다'}
           </h2>
           <p className="text-sm text-slate-500 mt-2 text-center max-w-xs leading-relaxed">
-            본사에서 배차가 발송되면 여기에 표시됩니다. 배차표 파일이나 텍스트를 직접 등록할 수도 있습니다.
+            직접 일정을 등록하거나 배차표를 불러오세요. 저장한 일정은 본사와 공유됩니다.
           </p>
 
-          {/* Convenience Helper: 1-Click Ferrari Confirmed Schedule Loader & Manual Register */}
+
           <div className="flex items-center gap-2 mt-6">
             <button
               type="button"
@@ -1065,13 +967,6 @@ ${scheduleItemsFormatted}`.trim();
             >
               <Plus className="w-3.5 h-3.5" />
               <span>새 스케줄 등록</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleLoadDemoSchedules}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-blue-50/80 hover:bg-blue-100 text-[#1E60F3] border border-blue-200/60 text-sm font-bold transition-all active:scale-95 shadow-2xs cursor-pointer"
-            >
-              <span> ✨ 샘플로 먼저 확인하기</span>
             </button>
           </div>
         </div>
@@ -1082,12 +977,12 @@ ${scheduleItemsFormatted}`.trim();
           <div className="flex items-center justify-between gap-2 pb-0.5 px-0.5">
             <div className="min-w-0">
               <h3 className="text-[17px] sm:text-lg font-bold text-[#17233B] tracking-tight leading-snug">
-                확정 의전 배차
+                내 운행 일정
               </h3>
               <p className="text-xs text-slate-400 font-medium mt-0.5">
                 {selectedVehicleFilter === 'all'
                   ? `전체 호차 통합 관제 뷰 (총 ${schedules.length}건)`
-                  : `${selectedVehicleFilter} 전담 의전 일정 (총 ${schedules.length}건)`}
+                  : `내 일정 (총 ${schedules.length}건)`}
               </p>
             </div>
 
@@ -1104,11 +999,11 @@ ${scheduleItemsFormatted}`.trim();
               </button>
               <button
                 type="button"
-                onClick={handleResetSchedules}
+                onClick={()=>void fetchSchedulesForVehicle(selectedVehicleFilter)}
                 className="text-xs text-slate-400 hover:text-slate-600 flex items-center gap-1 py-1.5 px-1 rounded-lg transition-colors font-semibold cursor-pointer whitespace-nowrap"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>배차표 재등록</span>
+                <span>새로고침</span>
               </button>
             </div>
           </div>
@@ -1187,6 +1082,7 @@ ${scheduleItemsFormatted}`.trim();
                   )}
                   <ScheduleCard
                     item={item}
+                    onOpenLog={onOpenLog}
                     onNavigate={(sch) => {
                       if (needsLegSelection(sch)) setLegSelection({ schedule: sch, action: 'navigate' });
                       else onNavigateForSchedule(sch);
@@ -1206,10 +1102,10 @@ ${scheduleItemsFormatted}`.trim();
                       }
                     }}
                     onOpenFlight={onOpenFlightModal}
-                    onEdit={(sch) => {
+                    onEdit={canEditDriverSchedule(item,profile.driverId) ? (sch)=>{
                       setEditingSchedule(sch);
-                      setIsEditModalOpen(true);
-                    }}
+                      setIsScheduleFormModalOpen(true);
+                    }:undefined}
                     onAcknowledge={handleAcknowledgeSchedule}
                   />
                 </React.Fragment>
@@ -1423,39 +1319,13 @@ ${scheduleItemsFormatted}`.trim();
         </form>
       </div>
 
-      {/* 4. Edit Schedule Modal */}
-      <EditScheduleModal
-        isOpen={isEditModalOpen}
-        onClose={() => {
-          setIsEditModalOpen(false);
-          setEditingSchedule(null);
-        }}
-        schedule={editingSchedule}
-        onSave={async (updated) => {
-          try {
-            const response = await scheduleMutation.send('/api/schedules', {
-                id: updated.id,
-                time_display: updated.time_display,
-                pickup_time: updated.pickup_time,
-                passenger_name: updated.passenger,
-                flight_number: updated.flight,
-                protocol_notes: updated.notes,
-                status: updated.status,
-            }, {method:'PUT'});
-            const result = await response.json();
-            if (!response.ok) throw new Error(result.error || '일정을 수정하지 못했습니다.');
-            setSchedules(prev => sortSchedulesChronologically(prev.map(s => s.id === updated.id ? (result.schedule || updated) : s)));
-          } catch (err) {
-            setScheduleSaveError(err instanceof Error ? err.message : '저장 결과를 확인하지 못했습니다.');
-            throw err;
-          }
-        }}
-      />
-
       {/* 5. Schedule Form Modal (New Manual / Voice Schedule Addition) */}
       <ScheduleFormModal
+        driverId={profile.driverId}
         isOpen={isScheduleFormModalOpen}
         onClose={() => setIsScheduleFormModalOpen(false)}
+        existing={editingSchedule}
+        initialPlate={profile.carNumber}
         onSave={handleSaveNewSchedule}
         initialDate={scheduleFormInitialDate}
         vehicleNo={profile.vehicleNo}

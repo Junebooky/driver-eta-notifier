@@ -10,6 +10,7 @@ export interface ClientSessionInfo {
   isRepresentative?: boolean;
   reportDevice?:boolean;
   driverId?:string;
+  expiresAt?:number;
   userId?: string;
   driverName?: string;
   vehicleNo?: string;
@@ -61,6 +62,7 @@ export async function ensureClientAuth(
           role: data.session.role,
           reportDevice:data.session.reportDevice===true,
           driverId:data.session.driverId,
+          expiresAt:data.session.expiresAt,
           isRepresentative: data.session.isRepresentative === true,
           userId: data.session.userId,
           driverName: data.session.driverName,
@@ -94,6 +96,7 @@ export function purgeLocalCaches() {
   if (typeof window === 'undefined') return;
   try {
     // Clean any lingering legacy localStorage keys
+    for(const key of Object.keys(localStorage)) if(key.startsWith('cockpit_last_route')) localStorage.removeItem(key);
     localStorage.removeItem('cockpit_auth_token');
     localStorage.removeItem('cockpit_schedules_cache');
     localStorage.removeItem('cockpit_offline_actions');

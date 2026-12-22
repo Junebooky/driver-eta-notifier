@@ -124,7 +124,7 @@ export const HqHeader: React.FC<HqHeaderProps> = ({
                 haptics.lightTap();
                 onOpenNotifications?.();
               }}
-              aria-label="배차 알림 열기"
+              aria-label="배차·운행 알림 열기"
               className="relative"
               title="미배정 · 기사 미확인 · 재확인 필요 점검"
             >
@@ -140,11 +140,11 @@ export const HqHeader: React.FC<HqHeaderProps> = ({
               )}
             </HqIconButton>
 
-            {/* Hover Tooltip: 배차 알림 */}
+            {/* Hover Tooltip: 배차·운행 알림 */}
             <div className="absolute top-full left-1/2 -translate-x-1/2 pt-2 hidden group-hover:flex flex-col items-center pointer-events-none z-50">
               <div className="hq-ui-tooltip-caret -mb-1 size-2 rotate-45" />
               <span className="hq-ui-tooltip animate-in fade-in-50 duration-150">
-                배차 알림
+                배차·운행 알림
               </span>
             </div>
           </div>

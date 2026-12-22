@@ -1,3 +1,4 @@
+import { driverView } from '@/utils/driverSchedule';
 import { NextRequest, NextResponse } from 'next/server';
 import { acknowledgeServerSchedule } from '@/lib/dispatch/scheduleServerStore';
 import { verifyServerAuth } from '@/lib/auth/serverAuth';
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
       scheduleId,
       version: result.version,
       acknowledgedAt: result.acknowledgedAt,
-      schedule: result.schedule,
+      schedule: result.schedule && driverView(result.schedule),
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Unknown error';

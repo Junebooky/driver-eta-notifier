@@ -129,10 +129,10 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. Update schedule in Supabase
-    const { error: updateErr } = await supabaseAdmin
-      .from('schedules')
-      .update(updatePayload)
-      .eq('id', scheduleId);
+    let write = supabaseAdmin.from('schedules').update(updatePayload).eq('id',scheduleId);
+    if(currentSchedule.updated_at) write=write.eq('updated_at',currentSchedule.updated_at);
+    const {data:updated,error:updateErr}=await write.select('id').maybeSingle();
+    if(!updateErr && !updated) return NextResponse.json({ok:false,error:'일정이 변경되었습니다. 새로고침 후 다시 확인해 주세요.'},{status:409});
 
     if (updateErr) {
       console.error('[OperationStatus API] Update error:', updateErr);

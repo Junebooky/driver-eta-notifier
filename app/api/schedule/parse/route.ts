@@ -201,6 +201,7 @@ async function resolveScheduleLocation(
 export async function POST(req: NextRequest) {
   const apiAuth = await verifyServerAuth(req);
   if (!apiAuth.ok) return NextResponse.json({ ok: false, error: apiAuth.error }, { status: apiAuth.statusCode });
+  if(apiAuth.session?.reportDevice) return NextResponse.json({success:false,error:'개인 로그인이 필요합니다.'},{status:403});
   try {
     const body: ParseScheduleRequestBody = await req.json();
     const { imageBase64, fileName, fileType, profile } = body;
@@ -225,14 +226,14 @@ export async function POST(req: NextRequest) {
     const hochaMatch = rawVehicleNo.match(/(\d+호차)/);
     const targetVehicleNo = hochaMatch ? hochaMatch[1] : '4호차';
 
-    const driverName = profile?.driverName || '윤태준';
+    const driverName = apiAuth.session?.driverName || profile?.driverName || '';
     const nameCandidates = profile?.nameCandidates && profile.nameCandidates.length > 0
       ? profile.nameCandidates
-      : [driverName, 'Yoon Tae Jun', 'Tae Jun Yoon', 'Taejun Yoon'];
+      : [driverName];
 
-    const plateNo = profile?.plateNo || '142호 7811';
-    const plateLast4 = profile?.plateLast4 || plateNo.replace(/[^0-9]/g, '').slice(-4) || '7811';
-    const rawMobile = profile?.mobile || '010-6348-8726';
+    const plateNo = profile?.plateNo || apiAuth.session?.carNumber || '';
+    const plateLast4 = profile?.plateLast4 || plateNo.replace(/[^0-9]/g, '').slice(-4);
+    const rawMobile = profile?.mobile || '';
     const mobileClean = rawMobile.replace(/[^0-9]/g, '');
 
     // 2. Extract Base64 Image/Document Payload & Robust MIME Detection
@@ -380,38 +381,6 @@ export async function POST(req: NextRequest) {
 
     const activePresets = dbPresets || [];
 
-    // 6. Ensure Driver Exists in cockpit.drivers (satisfies foreign key constraint)
-    const driverPayload: any = {
-      vehicle_no: targetVehicleNo,
-      car_number: plateNo,
-      driver_name: driverName,
-      phone: rawMobile,
-      default_navi: 'tmap',
-    };
-    if (profile?.passengerName) {
-      driverPayload.passenger_name = profile.passengerName;
-    }
-
-    await supabaseAdmin
-      .from('drivers')
-      .upsert(driverPayload, { onConflict: 'vehicle_no' });
-
-    // 7. Supabase DB Upsert Pipeline
-    // Check existing schedules for this vehicle to update without causing duplicates
-    const { data: existingSchedules } = await supabaseAdmin
-      .from('schedules')
-      .select('id, date, pickup_time')
-      .eq('vehicle_no', targetVehicleNo);
-
-    const existingMap = new Map<string, string>();
-    if (existingSchedules) {
-      for (const ex of existingSchedules) {
-        // key by date + pickup_time (HH:mm)
-        const timeKey = (ex.pickup_time || '').slice(0, 5);
-        existingMap.set(`${ex.date}_${timeKey}`, ex.id);
-      }
-    }
-
     // 7. 3단계 주소 확정 파이프라인 (Promise.all 병렬 처리 & 캐싱)
     const poiCache = new Map<string, ResolvedPlaceLocation | null>();
 
@@ -447,132 +416,9 @@ export async function POST(req: NextRequest) {
       })
     );
 
-    const upsertRows = enrichedSchedules.map((s) => {
-      // Detect airport departure sending vs airport arrival pickup
-      const isAirportDest =
-        (s.destination_name && (s.destination_name.includes('공항') || s.destination_name.toLowerCase().includes('airport'))) ||
-        (s.destination_address && (s.destination_address.includes('공항') || s.destination_address.toLowerCase().includes('airport')));
-
-      const hasDepartureNotes = Boolean(s.notes && /DEPARTURE|출국|샌딩|센딩/i.test(s.notes));
-      const isDeparture = isAirportDest || hasDepartureNotes;
-
-      const isAirportOrigin =
-        (s.origin_name && (s.origin_name.includes('공항') || s.origin_name.toLowerCase().includes('airport'))) ||
-        (s.origin_address && (s.origin_address.includes('공항') || s.origin_address.toLowerCase().includes('airport')));
-
-      const hasArrivalNotes = Boolean(s.notes && /ARRIVAL|입국|영접/i.test(s.notes));
-      const isArrival = isAirportOrigin || hasArrivalNotes;
-
-      // Departure is always "픽업", Arrival with flight is "착륙"
-      let timeSuffix = '픽업';
-      if (isArrival && s.flight_no) {
-        timeSuffix = '착륙';
-      } else if (isDeparture) {
-        timeSuffix = '픽업';
-      } else if (s.flight_no && !isDeparture) {
-        timeSuffix = '착륙';
-      } else {
-        timeSuffix = '픽업';
-      }
-
-      const pickupTimeFormatted = s.pickup_time.length === 5 ? `${s.pickup_time}:00` : s.pickup_time;
-      const timeDisplay = `${s.pickup_time} ${timeSuffix}`;
-      const timeKey = s.pickup_time.slice(0, 5);
-      const existingId = existingMap.get(`${s.date}_${timeKey}`);
-
-      const isOriginVerified = Boolean(s.origin_lat != null && s.origin_lng != null);
-      const isDestVerified = Boolean(s.destination_lat != null && s.destination_lng != null);
-      const placeVerified = isOriginVerified && isDestVerified;
-
-      // P3 Invariant: All parsed schedules from AI/PDF/Image are strictly DRAFT
-      // They are NEVER published directly to mobile driver schedules.
-      const row: Partial<DbScheduleRow> = {
-        vehicle_no: targetVehicleNo,
-        driver_id: profile?.driverName || null,
-        driver_name: driverName || null,
-        date: s.date,
-        pickup_time: pickupTimeFormatted,
-        time_display: timeDisplay,
-        flight_type: isDeparture ? 'departure' : 'arrival',
-        origin: s.origin_name,
-        origin_address: s.origin_address || null,
-        origin_lat: s.origin_lat,
-        origin_lng: s.origin_lng,
-        destination: s.destination_name,
-        destination_address: s.destination_address || null,
-        destination_lat: s.destination_lat,
-        destination_lng: s.destination_lng,
-        passenger_name: s.passenger_name || profile?.passengerName || null, // No fabricated 'VIP 고객님'
-        passenger_phone: null,
-        flight_number: s.flight_no || null,
-        protocol_notes: s.notes || null,
-        dispatch_status: 'draft', // DRAFT ONLY
-        version: 1,
-        place_verified: placeVerified,
-        status: 'scheduled',
-        updated_at: new Date().toISOString(),
-      };
-
-      if (existingId) {
-        row.id = existingId;
-      }
-
-      return row;
-    });
-
-    let insertedCount = 0;
-    if (upsertRows.length > 0) {
-      const { data: upsertData, error: upsertError } = await supabaseAdmin
-        .from('schedules')
-        .upsert(upsertRows)
-        .select();
-
-      if (upsertError) {
-        console.warn('Supabase schedule upsert warning:', upsertError);
-      } else {
-        insertedCount = upsertData?.length || upsertRows.length;
-      }
-    }
-
-    // 8. Generate Protocol Chauffeur AI Assistant Briefing (Zero Developer Jargon)
-    const formatBriefingDate = (dateStr: string): string => {
-      try {
-        const d = new Date(dateStr + 'T00:00:00+09:00');
-        if (isNaN(d.getTime())) return dateStr;
-        const m = d.getMonth() + 1;
-        const day = d.getDate();
-        const days = ['일', '월', '화', '수', '목', '금', '토'];
-        return `${m}월 ${day}일(${days[d.getDay()]})`;
-      } catch {
-        return dateStr;
-      }
-    };
-
-    const scheduleItemsFormatted = enrichedSchedules
-      .slice(0, 6)
-      .map((s) => {
-        const dateLabel = formatBriefingDate(s.date);
-        const flightPart = s.flight_no ? ` (항공편: ${s.flight_no})` : '';
-        return `• ${dateLabel} ${s.pickup_time}\n  출발: ${s.origin_name}\n  도착: ${s.destination_name}\n  승객: ${s.passenger_name || profile?.passengerName || '미지정'}${flightPart}`;
-      })
-      .join('\n\n');
-
-    const summary = enrichedSchedules.length > 0
-      ? `📋 배차 일정 초안 추출 완료
-${driverName} 기사님(${targetVehicleNo} · ${plateNo})의 의전 일정 총 ${enrichedSchedules.length}건이 초안(Draft)으로 등록되었습니다. 본사 관리자 검증 후 정식 배차 발송됩니다.
-
-${scheduleItemsFormatted}`.trim()
-      : `기사님, 배차표에서 ${driverName} 기사님(${targetVehicleNo} · ${plateNo})의 배차 일정이 발견되지 않았습니다. 프로필 정보나 배차표 이미지를 다시 한번 확인해 주시기 바랍니다.`;
-
-    return NextResponse.json({
-      success: true,
-      matchedDriver: parsedResult.matchedDriver || `${driverName} (${targetVehicleNo})`,
-      count: insertedCount,
-      schedules: enrichedSchedules,
-      isDraft: true,
-      dispatchStatus: 'draft',
-      summary,
-    });
+    // Parsing never mutates profiles or assignments. Confirm each candidate in the driver form.
+    return NextResponse.json({success:true, count:enrichedSchedules.length,
+      schedules:enrichedSchedules, isDraft:true, summary:'내용을 확인한 후 일정을 저장해 주세요.'});
   } catch (err: any) {
     console.error('Error in /api/schedule/parse:', err);
     return NextResponse.json(

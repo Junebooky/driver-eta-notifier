@@ -36,6 +36,7 @@ import { HqReportsView } from '@/components/hq/reports/HqReportsView';
 import { HqDriversView } from '@/components/hq/drivers/HqDriversView';
 import { HqVehicleManagementView } from '@/components/hq/vehicles/HqVehicleManagementView';
 import { HqFieldKnowledgeView } from '@/components/hq/knowledge/HqFieldKnowledgeView';
+import { useDriverToday } from './operations/DriverToday';
 import { HqOperationsBoard } from '@/components/hq/operations/HqOperationsBoard';
 import { HqQuoteModal } from '@/components/hq/quotes/HqQuoteModal';
 import { HqOfficialPricingView } from '@/components/hq/quotes/HqOfficialPricingView';
@@ -62,6 +63,7 @@ import { INITIAL_HQ_CUSTOMERS } from '@/utils/customerHqData';
 
 function HqDashboardInner({ representativeMode }: { representativeMode: boolean }) {
   const brand = useTenantPresentation();
+  const feed = useDriverToday(!brand);
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
   const resolveTab = (tab: string | null | undefined): string => resolveTenantHqTab(tab,brand);
@@ -502,11 +504,11 @@ function HqDashboardInner({ representativeMode }: { representativeMode: boolean 
         <HqHeader
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          unreadAlertsCount={Math.max(
+          unreadAlertsCount={feed.notices.length + Math.max(
             operationalCounts.totalActionNeeded,
             escalationSummary.alerts.length
           )}
-          onRefresh={() => fetchSharedBookings(false)}
+          onRefresh={() => {feed.reload(); void fetchSharedBookings(false);}}
           isRefreshing={isRefreshing}
           lastSyncedLabel={lastSyncedLabel}
           onOpenQuickPhoneBooking={handleOpenQuickPhoneBookingModal}
@@ -548,6 +550,7 @@ function HqDashboardInner({ representativeMode }: { representativeMode: boolean 
 
           {activeSidebarTab === 'emails' ? null : activeSidebarTab === 'operations' ? (
             <HqOperationsBoard
+              feed={feed}
               onOpenCustomerMessageForSchedule={(scheduleId, trigger) => {
                 const found = bookings.find(
                   (b) => b.scheduleId === scheduleId || b.id === scheduleId
@@ -736,6 +739,7 @@ function HqDashboardInner({ representativeMode }: { representativeMode: boolean 
       <HqDispatchAlertDrawer
         isOpen={isAlertDrawerOpen}
         onClose={() => setIsAlertDrawerOpen(false)}
+        feed={feed}
         alerts={escalationSummary.alerts}
         onSendReminder={handleSendDriverReminder}
         onOpenBookingDetail={(bookingId) => {

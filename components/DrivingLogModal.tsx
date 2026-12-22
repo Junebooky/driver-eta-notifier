@@ -1,4 +1,5 @@
 'use client';
+import { stage, sendWrite, hasPendingDraft, settleDraft, forget } from '@/utils/driverOutbox';
 
 import React, { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
@@ -78,6 +79,7 @@ interface DrivingLogModalProps {
   onClose: () => void;
   driverProfile: DriverProfile;
   bookingId?: string;
+  initialDate?: string;
   onOpenProfileModal?: () => void;
   onUpdateProfile?: (patch: Partial<DriverProfile>) => void;
   onOpenLocationSearch?: () => void;
@@ -91,6 +93,7 @@ const DrivingLogModalContent: React.FC<{
   onClose: () => void;
   driverProfile: DriverProfile;
   bookingId?: string;
+  initialDate?: string;
   onOpenProfileModal?: () => void;
   onUpdateProfile?: (patch: Partial<DriverProfile>) => void;
   onOpenLocationSearch?: () => void;
@@ -101,7 +104,7 @@ const DrivingLogModalContent: React.FC<{
   presentation,
   onClose,
   driverProfile,
-  bookingId,
+  bookingId, initialDate,
   onOpenProfileModal,
   onUpdateProfile,
   onOpenLocationSearch,
@@ -115,7 +118,7 @@ const DrivingLogModalContent: React.FC<{
 
   // Master driving log state initialized purely (booking-aware)
   const [logData, setLogData] = useState<DrivingLogData>(() =>
-    loadDrivingLogDraft(driverProfile, undefined, undefined, bookingId)
+    loadDrivingLogDraft(driverProfile, undefined, initialDate, bookingId)
   );
   const [vipServiceType, setVipServiceType] = useState<ReportServiceType>('의전');
   const [lastVipExcelSync, setLastVipExcelSync] = useState<VipExcelSyncResult | null>(null);
@@ -133,7 +136,9 @@ const DrivingLogModalContent: React.FC<{
   const isInternalSaveRef = useRef(false);
   const serverSyncTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  const syncDraftToServer = (draft: DrivingLogData, replaceStops = false) => {
+  const syncDraftToServer = async (draft: DrivingLogData, replaceStops = false, delay = 0) => {
+    const driverId=driverProfile.driverId;
+    if(!driverId || (draft.driverId && driverId!==draft.driverId))return;
     if (draft.isDemoFixture || draft.status !== 'draft') return;
     const sortedStops = sortRouteStopsChronologically(draft.stops || []).map((s) => ({
       ...s,
@@ -146,14 +151,11 @@ const DrivingLogModalContent: React.FC<{
       address: s.address,
     }));
 
-    fetch('/api/driving-logs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
+    try {
+      const item=stage({kind:'draft',body:{
         id: draft.submissionId,
         bookingId: draft.bookingId || bookingId,
-        driverId: draft.driverId || driverProfile.driverId,
+        driverId,
         driverName: draft.driverName || driverProfile.driverName || '담당 기사',
         vehiclePlate: draft.carNumber || driverProfile.carNumber || '',
         vehicleModel: driverProfile.carModel || '법인 차량',
@@ -169,20 +171,24 @@ const DrivingLogModalContent: React.FC<{
         status: 'draft',
         replaceStops,
         custodyId: draft.custodyId,
-      }),
-    })
-      .then(async (res) => {
-        if (!res.ok) return;
-        const data = await res.json().catch(() => null);
-        if (data?.ok && data.log?.id) {
-          setLogData((prev) =>
-            prev.submissionId === data.log.id
-              ? prev
-              : { ...prev, submissionId: data.log.id }
-          );
+      }});
+      const send=async()=>{
+        const result=await sendWrite(item);
+        if(result.state==='saved' && result.logId){
+          setLogData(prev=>prev.rawDate!==draft.rawDate || prev.bookingId!==draft.bookingId ||
+            prev.status!=='draft' || prev.submissionId===result.logId ? prev : {...prev,submissionId:result.logId});
         }
-      })
-      .catch(() => { });
+        return result.state;
+      };
+      if(delay){
+        serverSyncTimerRef.current=setTimeout(()=>void send().catch(()=>showToast('전송 대기 목록을 확인해 주세요.')),delay);
+        return 'waiting';
+      }
+      return await send();
+    }catch{
+      queueMicrotask(()=>showToast('기기 저장 공간을 확인한 후 다시 저장해 주세요.'));
+      return 'failed';
+    }
   };
 
   const persistDraftState = (
@@ -205,14 +211,7 @@ const DrivingLogModalContent: React.FC<{
         if (serverSyncTimerRef.current) {
           clearTimeout(serverSyncTimerRef.current);
         }
-        const delay = options?.debounceMs ?? 0;
-        if (delay > 0) {
-          serverSyncTimerRef.current = setTimeout(() => {
-            syncDraftToServer(draftPayload, Boolean(options?.replaceStops));
-          }, delay);
-        } else {
-          syncDraftToServer(draftPayload, Boolean(options?.replaceStops));
-        }
+        void syncDraftToServer(draftPayload, Boolean(options?.replaceStops), options?.debounceMs);
       }
       return next;
     });
@@ -367,6 +366,8 @@ const DrivingLogModalContent: React.FC<{
           },
         );
         if (!row || abort.signal.aborted) return;
+        if(row.status==='draft' && driverProfile.driverId &&
+          hasPendingDraft(driverProfile.driverId,logData.rawDate,bookingId || logData.bookingId))return;
         setLogData(previous => {
           const dbStops: RouteStopItem[] = Array.isArray(row.stops)
             ? row.stops.map((stop: any) => ({
@@ -523,6 +524,7 @@ const DrivingLogModalContent: React.FC<{
 
   // Toast / notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [needsLink,setNeedsLink]=useState(false);
   const [isPreviewSubmitModalOpen, setIsPreviewSubmitModalOpen] = useState(false);
 
   const showToast = (msg: string) => {
@@ -647,61 +649,12 @@ const DrivingLogModalContent: React.FC<{
 
     showToast('일정이 삭제되었습니다.');
 
-    // 2) 서버 DB(/api/driving-logs)로 즉시 replaceStops=true 전송하여 DB에서도 완전 삭제
-    if (!nextLog.isDemoFixture && nextLog.status === 'draft') {
-      const stopsPayload = sortedStops.map((s) => ({
-        ...s,
-        id: s.id,
-        time: s.time || '',
-        departureTime: s.departureTime,
-        place: s.place,
-        memo: s.memo || (s as any).note || '',
-        note: s.memo || (s as any).note || '',
-        address: s.address,
-      }));
-
-      fetch('/api/driving-logs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({
-          id: nextLog.submissionId,
-          bookingId: nextLog.bookingId || bookingId,
-          driverId: nextLog.driverId || driverProfile.driverId,
-          driverName: nextLog.driverName || driverProfile.driverName || '담당 기사',
-          vehiclePlate: nextLog.carNumber || driverProfile.carNumber || '',
-          vehicleModel: driverProfile.carModel || '법인 차량',
-          customerName: nextLog.clientName || '고객사',
-          drivingDate: nextLog.rawDate,
-          clockIn: nextLog.clockIn || null,
-          clockOut: nextLog.clockOut || null,
-          totalDutyHours: nextLog.totalDutyHours || '',
-          startKm: nextLog.startKm || '',
-          endKm: nextLog.endKm || '',
-          stops: stopsPayload,
-          notes: nextLog.notes || '',
-          status: 'draft',
-          replaceStops: true, // DB의 기존 stops를 완전히 대체하여 삭제 반영
-          custodyId: nextLog.custodyId,
-        }),
-      })
-        .then(async (res) => {
-          if (!res.ok) return;
-          const data = await res.json().catch(() => null);
-          if (data?.ok && data.log?.id) {
-            setLogData((prev) =>
-              prev.submissionId === data.log.id
-                ? prev
-                : { ...prev, submissionId: data.log.id }
-            );
-          }
-        })
-        .catch(() => { });
-    }
+    if(serverSyncTimerRef.current)clearTimeout(serverSyncTimerRef.current);
+    void syncDraftToServer(nextLog,true);
   };
 
   // Temporary save to localStorage and DB (Strictly draft status)
-  const handleTemporarySave = () => {
+  const handleTemporarySave = async () => {
     if (logData.status !== 'draft') {
       showToast('이미 제출한 운행일지는 임시저장으로 바꿀 수 없습니다.');
       return;
@@ -711,12 +664,11 @@ const DrivingLogModalContent: React.FC<{
     isInternalSaveRef.current = true;
     const success = saveDrivingLogDraft(draftPayload);
     isInternalSaveRef.current = false;
-    syncDraftToServer(draftPayload, true);
-    if (success) {
-      showToast('운행일지가 임시저장되었습니다.');
-    } else {
-      showToast('임시저장에 실패했습니다.');
-    }
+    if(serverSyncTimerRef.current)clearTimeout(serverSyncTimerRef.current);
+    showToast('저장 중…');
+    const synced=await syncDraftToServer(draftPayload, true);
+    showToast(synced==='saved'?'본사 서버에 임시저장했습니다.':synced==='waiting'?'기기에 저장했습니다. 연결되면 자동 전송합니다.':
+      synced==='blocked'?'전송 대기 내역에서 오류를 확인해 주세요.':success?'이 기기에만 저장했습니다. 다시 저장해 주세요.':'저장 실패 · 다시 시도해 주세요.');
   };
 
   const [isSubmittingLog, setIsSubmittingLog] = useState(false);
@@ -725,6 +677,7 @@ const DrivingLogModalContent: React.FC<{
   const handleSubmitLog = async () => {
     if (logData.isDemoFixture) { alert('샘플 운행일지는 본사에 제출할 수 없습니다. 실제 운행 기록으로 전환해 주세요.'); return; }
     if (isSubmittingLog) return;
+    if (!navigator.onLine) { showToast('인터넷에 연결한 후 직접 제출해 주세요.'); return; }
     setIsSubmittingLog(true);
     haptics.selection();
 
@@ -744,6 +697,8 @@ const DrivingLogModalContent: React.FC<{
     const currentVehiclePlate = logData.carNumber || driverProfile.carNumber || '';
 
     try {
+      if(serverSyncTimerRef.current)clearTimeout(serverSyncTimerRef.current);
+      const pending=await settleDraft(driverProfile.driverId || '',logData.rawDate,logData.bookingId || bookingId);
       const payload: Partial<HqDrivingLog> = {
         id: logData.submissionId,
         driverName: currentDriverName,
@@ -780,6 +735,8 @@ const DrivingLogModalContent: React.FC<{
       }
 
       haptics.success();
+      if(pending)forget(pending);
+      setNeedsLink(res.bookingLink?.status==='review_required');
       setLastVipExcelSync(res.vipExcelSync || null);
       const saved = { ...logData, submissionId: res.log?.id || logData.submissionId, bookingId: res.log?.bookingId || logData.bookingId || bookingId, hqStatus: res.log?.status, carNumber: res.log?.vehiclePlate || logData.carNumber, vehicleId: res.log?.vehicleId || logData.vehicleId, status: 'submitted' as const };
       setLogData(saved); saveDrivingLogDraft(saved);
@@ -2016,7 +1973,7 @@ const DrivingLogModalContent: React.FC<{
             <p className="text-xs text-slate-600 leading-relaxed">
               작성하신 <span className="font-bold text-slate-800">{displayDriverName}</span> 기사님의 운행일지
               (운행 경로 <span className="font-bold text-[#1E60F3]">{logData.stops.length}건</span>, 총 근무 <span className="font-bold text-slate-800">{logData.totalDutyHours}</span>)가
-              본사로 정상 제출되었습니다.
+              {needsLink?'본사에 제출했습니다. 일정 연결은 본사 확인이 필요합니다.':'본사로 정상 제출되었습니다.'}
             </p>
 
             {lastVipExcelSync?.attempted && (
@@ -2077,7 +2034,7 @@ export const DrivingLogModal: React.FC<DrivingLogModalProps> = ({
   isOpen,
   onClose,
   driverProfile,
-  bookingId,
+  bookingId, initialDate,
   onOpenProfileModal,
   onUpdateProfile,
   onOpenLocationSearch,
@@ -2103,7 +2060,7 @@ export const DrivingLogModal: React.FC<DrivingLogModalProps> = ({
       key={`${driverProfile.driverId || 'default'}-${bookingId || 'none'}-${isOpen}`}
       onClose={onClose}
       driverProfile={driverProfile}
-      bookingId={bookingId}
+      bookingId={bookingId} initialDate={initialDate}
       onOpenProfileModal={onOpenProfileModal}
       onUpdateProfile={onUpdateProfile}
       onOpenLocationSearch={onOpenLocationSearch}

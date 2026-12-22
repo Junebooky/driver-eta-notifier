@@ -18,9 +18,12 @@ import {
 import { haptics } from '@/utils/haptics';
 
 interface ScheduleFormModalProps {
+  driverId?:string;
   isOpen: boolean;
   onClose: () => void;
   onSave: (newSchedule: ScheduleItem) => void | Promise<void>;
+  existing?: ScheduleItem | null;
+  initialPlate?: string;
   initialDate?: string; // e.g., '2026-09-28', '20260928', '9.28'
   presets?: LocationPreset[];
   vehicleNo?: string;
@@ -110,7 +113,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   isOpen,
   onClose,
   onSave,
-  initialDate,
+  driverId, initialDate, existing, initialPlate,
   presets,
   vehicleNo = '4호차',
   passengerName,
@@ -120,6 +123,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   const dateFieldRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const errorRef=useRef<HTMLParagraphElement>(null);
   const [saveError, setSaveError] = useState('');
 
   // Custom Calendar & Time Picker states
@@ -174,6 +178,12 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   const [searchModalTarget, setSearchModalTarget] = useState<'origin' | 'destination' | null>(null);
 
   // 3. Time & Details (Unified to '픽업')
+  useEffect(()=>{if(saveError)errorRef.current?.scrollIntoView({block:'nearest'});},[saveError]);
+  const [vehicles,setVehicles]=useState<{uuid:string;plate:string;model:string}[]>([]);
+  const [vehicle,setVehicle]=useState('');
+  const [customer,setCustomer]=useState('');
+  const [endDate,setEndDate]=useState('');
+  const [endTime,setEndTime]=useState('');
   const [pickupTime, setPickupTime] = useState('09:00');
   const [passenger, setPassenger] = useState('');
   const [flight, setFlight] = useState('');
@@ -215,34 +225,48 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   // Reset or pre-fill on modal open
   useEffect(() => {
     if (isOpen) {
-      setPickupDate(normalizeToIsoDate(initialDate));
-
-      setOrigin({
-        name: activePresets[2]?.shortName || '조선팰리스 강남',
-        address: activePresets[2]?.address || '서울 강남구 테헤란로 231',
-        lat: activePresets[2]?.lat || 37.5042,
-        lng: activePresets[2]?.lng || 127.0425,
-        presetId: activePresets[2]?.id || 'josun_palace',
-      });
-      setDestination({
-        name: activePresets[0]?.shortName || '인천공항 T1',
-        address: activePresets[0]?.address || '인천 중구 공항로 272',
-        lat: activePresets[0]?.lat || 37.4495,
-        lng: activePresets[0]?.lng || 126.4512,
-        presetId: activePresets[0]?.id || 'icn_t1',
-      });
-
-      setPickupTime('09:00');
-      setPassenger(passengerName || '');
-      setFlight('');
-      setNotes('');
+      const date=existing?.date || normalizeToIsoDate(initialDate);
+      setPickupDate(date);
+      setEndDate(existing?.end_date && existing.end_date!==date ? existing.end_date : '');
+      setEndTime(existing?.end_time?.slice(0,5) || '');
+      setCustomer(existing?.customer_name || '');
+      setOrigin(existing?.origin_name ? {name:existing.origin_name,address:existing.origin_address,lat:existing.origin_lat,lng:existing.origin_lng}:null);
+      setDestination(existing?.destination_name ? {name:existing.destination_name,address:existing.destination_address,lat:existing.destination_lat,lng:existing.destination_lng}:null);
+      setPickupTime(existing?.pickup_time?.slice(0,5) || '09:00');
+      setPassenger(existing?.passenger ?? passengerName ?? '');
+      setFlight(existing?.flight || '');
+      setNotes(existing?.notes || '');
+      setVehicle('');
+      setVehicles([]);
+      const controller=new AbortController();
+      const cacheKey='cockpit:fleet:'+driverId;
+      fetch('/api/driver/schedules',{cache:'no-store',signal:controller.signal})
+        .catch(()=>{
+          if(!driverId || controller.signal.aborted)throw Error();
+          return null;
+        })
+        .then(async response=>{
+          if(response && !response.ok)throw Error();
+          const list:typeof vehicles=response ? (await response.json()).vehicles : JSON.parse(localStorage.getItem(cacheKey)||'null');
+          if(controller.signal.aborted)return;
+          if(!Array.isArray(list))throw Error();
+          if(response && driverId){
+            try{localStorage.setItem(cacheKey,JSON.stringify(list.map(({uuid,plate,model})=>({uuid,plate,model}))));}
+            catch{/* Online selection still works without a cache. */}
+          }
+          setVehicles(list);
+          setVehicle(existing?.vehicle_id || list.find((v:{plate:string})=>
+            v.plate.replace(/\s/g,'')===initialPlate?.replace(/\s/g,''))?.uuid || '');
+          if(!list.length) setSaveError('등록 가능한 차량이 없습니다. 본사에 확인해 주세요.');
+        }).catch(()=>{if(!controller.signal.aborted)setSaveError('차량 목록을 불러오지 못했습니다. 다시 열어 주세요.');});
       setSearchModalTarget(null);
       setIsCalendarOpen(false);
       setIsTimePickerOpen(false);
       setFormErrors({});
       setSaveError('');
+      return ()=>controller.abort();
     }
-  }, [isOpen, initialDate, presets, passengerName]);
+  }, [isOpen, driverId, initialDate, existing, initialPlate, passengerName]);
 
   if (!isOpen || !mounted) return null;
 
@@ -253,16 +277,19 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
 
     const errors: { [key: string]: boolean } = {};
     if (!pickupDate) errors.date = true;
-    if (!origin) errors.origin = true;
-    if (!destination) errors.destination = true;
+    if (!origin || !Number.isFinite(origin.lat) || !Number.isFinite(origin.lng)) errors.origin = true;
+    if (!destination || !Number.isFinite(destination.lat) || !Number.isFinite(destination.lng)) errors.destination = true;
 
     if (Object.keys(errors).length > 0) {
+      setSaveError('픽업 날짜와 출발지·도착지 위치를 확인해 주세요.');
       setFormErrors(errors);
       haptics.warningPulse();
       return;
     }
 
-    haptics.successPulse();
+    if(!vehicle || !customer.trim() || !endTime || (endDate || pickupDate)+endTime<=pickupDate+pickupTime){
+      setSaveError('차량과 고객사를 입력하고 픽업 이후의 종료 일시를 선택해 주세요.');return;
+    }
 
     // Flight Type detection
     const isAirportDest =
@@ -288,6 +315,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
 
     const newSchedule: ScheduleItem = {
       id: `manual_${Date.now()}`,
+      vehicle_id:vehicle, customer_name:customer.trim(),end_date:endDate||pickupDate,end_time:endTime,
       date: pickupDate,
       dateLabel: getIsoDateLabel(pickupDate),
       pickup_time: `${pickupTime}:00`,
@@ -315,6 +343,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
     setSaveError('');
     try {
       await onSave(newSchedule);
+      haptics.successPulse();
       onClose();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : '저장에 실패했습니다.');
@@ -353,10 +382,10 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
             />
             <div className="min-w-0">
               <h3 className="text-xl font-extrabold text-[#0F172A] tracking-tight leading-snug">
-                새 스케줄 등록
+                {existing?.id?'내 일정 수정':'내 일정 등록'}
               </h3>
               <p className="text-xs sm:text-[13px] font-medium text-slate-400 mt-0.5 truncate">
-                {vehicleNo} 전담 VIP 의전 배차 일정
+                저장하면 본사에도 반영됩니다
               </p>
             </div>
           </div>
@@ -381,7 +410,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
           style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}
         >
           {saveError && (
-            <p role="alert" aria-live="polite" className="text-xs font-bold text-rose-600">
+            <p ref={errorRef} role="alert" aria-live="polite" className="text-xs font-bold text-rose-600">
               {saveError}
             </p>
           )}
@@ -541,6 +570,15 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
             </button>
           </div>
 
+          <div className="grid grid-cols-2 gap-3 text-sm font-medium text-slate-700">
+            <label>종료일<input type="date" min={pickupDate} value={endDate||pickupDate} onChange={e=>setEndDate(e.target.value)} className="mt-2 block w-full min-w-0 rounded-xl bg-slate-50 p-3"/></label>
+            <label>종료 시각<input type="time" required value={endTime} onChange={e=>setEndTime(e.target.value)} className="mt-2 block w-full min-w-0 rounded-xl bg-slate-50 p-3"/></label>
+            <label className="col-span-2">운행 차량<select required value={vehicle} onChange={e=>setVehicle(e.target.value)} className="mt-2 block w-full rounded-xl bg-slate-50 p-3">
+              <option value="">차량을 선택해 주세요</option>
+              {vehicles.map(v=><option value={v.uuid} key={v.uuid}>{v.plate} · {v.model}</option>)}
+            </select></label>
+            <label className="col-span-2">고객사<input required maxLength={160} value={customer} onChange={e=>setCustomer(e.target.value)} placeholder="고객사 또는 개인 고객명" className="mt-2 block w-full rounded-xl bg-slate-50 p-3"/></label>
+          </div>
           {/* 4. 승객명 & 항공편명 (선택) — 2-Column Side-by-Side */}
           <div className="grid grid-cols-2 gap-3">
             <div>

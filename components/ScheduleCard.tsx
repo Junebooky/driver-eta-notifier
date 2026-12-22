@@ -20,6 +20,7 @@ interface ScheduleCardProps {
   onPredictLeg?: (leg: DriverEventLeg) => void;
   onSelectForCockpit?: (item: ScheduleItem) => void;
   onOpenFlight?: (flightId: string, type: 'arrival' | 'departure') => void;
+  onOpenLog?: (item:ScheduleItem)=>void;
   onEdit?: (item: ScheduleItem) => void;
   onAcknowledge?: (item: ScheduleItem) => void;
 }
@@ -32,7 +33,7 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
   onPredictLeg,
   onSelectForCockpit,
   onOpenFlight,
-  onEdit,
+  onOpenLog, onEdit,
   onAcknowledge,
 }) => {
   const [operationOverride, setOperationOverride] = React.useState<{ id: string; status: string; sourceStatus: typeof item.operation_status } | null>(null);
@@ -169,11 +170,14 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
       {/* Shared A-style heading above; keep lifecycle warnings and edit access visible. */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-[#59708F]">
+          {item.driver_registered && <span>직접 등록</span>}
+          {item.vehicle_plate && <span>{item.vehicle_plate}</span>}
           {isGroupDispatch && <span className="rounded-[9px] bg-[#F2F5F9] px-2 py-1">그룹 {item.group_vehicle_index || 1}/{item.group_total_vehicles}대</span>}
           {isCancelled && <span className="rounded-[9px] bg-[#F9EFF0] px-2 py-1 text-[#A15A66]">배차 취소</span>}
           {isStaleAck && <span className="rounded-[9px] bg-[#FCF4E9] px-2 py-1 text-[#9A6B30]">변경 배차 · 재확인 필요 (v{item.version})</span>}
           {item.place_verified === false && <span className="inline-flex items-center gap-1 rounded-[9px] bg-[#FCF4E9] px-2 py-1 text-[#9A6B30]"><AlertTriangle className="h-3 w-3" />관리자 위치 확인 필요</span>}
         </div>
+        {onOpenLog && !isCancelled && <button type="button" onClick={()=>onOpenLog(item)} className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">운행일지</button>}
         {onEdit && !isCancelled && (
           <button type="button" onClick={() => { haptics.lightTap(); onEdit(item); }}
             className="inline-flex items-center gap-1.5 rounded-[11px] bg-[#F2F5F9] px-2.5 py-2 text-[11px] font-semibold text-[#59708F]"
