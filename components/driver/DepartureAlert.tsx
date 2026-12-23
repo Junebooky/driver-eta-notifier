@@ -1,10 +1,10 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {Bell,ChevronDown} from 'lucide-react';
-import type {LocationPreset,NaviProvider} from '@/types';
+import type {LocationPreset,DriverProfile} from '@/types';
 import type {ScheduleItem} from '@/data/ferrariSchedules';
 import {DEFAULT_PRESET_LOCATIONS} from '@/utils/presets';
-import {launchNavigationApp} from '@/utils/navigation';
+import {PointNavigation} from './PointNavigation';
 
 type Alarm={schedule_id:string;schedule_version:number;buffer_minutes:number;duration_minutes:number;
   start_point?:{name:string};leave_at:string;state:'armed'|'sent'|'failed'};
@@ -40,7 +40,8 @@ export function useDepartures(driver?:string){
   }};
 }
 
-export function DepartureAlert({item,presets,navi,feed}:{item:ScheduleItem;presets?:LocationPreset[];navi:NaviProvider;feed:ReturnType<typeof useDepartures>}){
+export function DepartureAlert({item,presets,profile,feed}:{item:ScheduleItem;presets?:LocationPreset[];profile:DriverProfile;feed:ReturnType<typeof useDepartures>}){
+  const [navigating,setNavigating]=useState(false);
   const [open,setOpen]=useState(false);
   const [source,setSource]=useState('');
   const [buffer,setBuffer]=useState(20);
@@ -83,6 +84,8 @@ export function DepartureAlert({item,presets,navi,feed}:{item:ScheduleItem;prese
     }finally{setBusy(false);}
   }
   return <div ref={ref} className="rounded-2xl bg-[#F7F9FC] px-3 text-xs text-slate-600">
+    {navigating && <PointNavigation destination={{name:item.origin_name,lat:item.origin_lat,lng:item.origin_lng}}
+      profile={profile} bookingId={item.id} cancel={()=>setNavigating(false)} confirm={()=>setNavigating(false)}/>}
     <button type="button" aria-expanded={open} onClick={()=>{setOpen(!open);setBuffer(alarm?.buffer_minutes??20);}}
       className="flex min-h-11 w-full items-center gap-2 text-left font-semibold text-slate-700">
       <Bell size={15}/>{alarm?alarm.state==='failed'?'출발 알림 전송 실패':alarm.state==='sent'?'출발 알림 전송 요청 완료':'권장 출발 '+clock.format(new Date(alarm.leave_at)):feed.error?'출발 알림 조회 실패':'스마트 출발 알림'}
@@ -92,7 +95,7 @@ export function DepartureAlert({item,presets,navi,feed}:{item:ScheduleItem;prese
       {alarm && <p>{alarm.start_point?.name} · 이동 {alarm.duration_minutes}분 · 도착 여유 {alarm.buffer_minutes}분</p>}
       <p>픽업지 · {item.origin_name}</p>
       {alarm && <button type="button" className="w-full rounded-xl bg-white py-3 font-semibold text-[#1E60F3]"
-        onClick={()=>void launchNavigationApp(navi,{name:item.origin_name,lat:item.origin_lat,lng:item.origin_lng},undefined,[])}>현재 위치에서 픽업지 길안내</button>}
+        onClick={()=>setNavigating(true)}>현재 위치에서 픽업지 길안내</button>}
       <div className="flex gap-2">
         <select aria-label="픽업지로 출발할 위치" className="min-w-0 flex-1 rounded-xl bg-white p-3" value={source} onChange={e=>setSource(e.target.value)}>
           <option value="">출발지 선택</option><option value="gps">현재 위치 한 번 사용</option>

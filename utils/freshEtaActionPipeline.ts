@@ -364,7 +364,7 @@ export async function syncNavigationRouteToDrivingLog(params: {
       routeFingerprint: routeResult.routeFingerprint,
       actionIdempotencyKey: idempotencyKey,
       isDraftNavigation: true,
-      mapOrigin: {name:originDisplay,lat:origin.lat,lng:origin.lng},
+      mapOrigin: Number.isFinite(origin.lat) && Number.isFinite(origin.lng) ? {name:originDisplay,lat:origin.lat,lng:origin.lng} : undefined,
       mapVia: (snapshot.isAdminRoute?snapshot.adminWaypoints:snapshot.waypoints)?.map(w=>({
         name:w.shortName||w.name,lat:w.lat,lng:w.lng,
       })),

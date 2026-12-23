@@ -57,6 +57,7 @@ import {
   registerOutboxAutoSync,
   flushNavigationOutboxQueue,
   FreshEtaRouteResult,
+  type FreshEtaSnapshot,
 } from '@/utils/freshEtaActionPipeline';
 
 export const getPresetsStorageKey = (vehicleNo?: string) => {
@@ -883,7 +884,7 @@ export default function DriverCockpit() {
   const [isScheduleNaviConfirmOpen, setIsScheduleNaviConfirmOpen] = useState(false);
   const [scheduleNaviFreshResult, setScheduleNaviFreshResult] = useState<FreshEtaRouteResult | null>(null);
   const [isScheduleNaviLoading, setIsScheduleNaviLoading] = useState(false);
-  const [scheduleNaviSnapshot, setScheduleNaviSnapshot] = useState<any>(null);
+  const [scheduleNaviSnapshot, setScheduleNaviSnapshot] = useState<FreshEtaSnapshot | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isOnboarding, setIsOnboarding] = useState(false);
   const [onboardingStage, setOnboardingStage] = useState<'splash' | 'sheet' | null>(null);
@@ -1427,12 +1428,8 @@ export default function DriverCockpit() {
     haptics.success();
   };
 
-  /**
-   * One-tap event leg: open the chosen navigation app immediately from the
-   * user's gesture, and separately prepare the customer-origin report.
-   * Clipboard is best-effort after fresh ETA (mobile browser permissions apply).
-   * Never reuse old leg ETA or announce a copy that has not succeeded.
-   */
+  // Only the confirmation buttons can launch navigation or write the log.
+  const legReportRef=useRef<Promise<FreshEtaRouteResult> | null>(null);
   const handleNavigateEventLeg = (leg: DriverEventLeg) => {
     const pair = eventLegToPresets(leg);
     if (!pair) return;
@@ -1467,24 +1464,22 @@ export default function DriverCockpit() {
     setSelectionTarget('destination');
     setActiveTab('drive');
 
-    // Kick off fresh ETA without blocking deep-link navigation.
-    const freshEtaPromise = fetchFreshEtaRoute(snapshot);
-
-    // Deep link MUST be invoked before awaiting the network/clipboard promises.
-    void launchNavigationApp(profile.defaultNavi, {
-      name: pair.destination.shortName || pair.destination.name,
-      lat: pair.destination.lat,
-      lng: pair.destination.lng,
-    }, undefined, []).catch((err) => {
-      console.warn('[EventLeg] Could not start navigation:', err);
+    setScheduleNaviSnapshot(snapshot);
+    setScheduleNaviFreshResult(null);
+    setIsScheduleNaviLoading(true);
+    setIsScheduleNaviConfirmOpen(true);
+    const request=fetchFreshEtaRoute(snapshot);
+    legReportRef.current=request;
+    void request.then(result=>{
+      if(actionSeq===directLegActionSeqRef.current)setScheduleNaviFreshResult(result);
+    }).catch(()=>{}).finally(()=>{
+      if(actionSeq===directLegActionSeqRef.current)setIsScheduleNaviLoading(false);
     });
+  };
 
-    // Record the selected pair immediately even if the external navigator suspends this page.
-    if(profile.driverId && leg.scheduleId)void syncNavigationRouteToDrivingLog({snapshot,routeResult:{
-      durationMinutes:0,distanceKm:0,etaFormatted:'--:--',source:'unverified',isFresh:false,
-      departureTimeFormatted:snapshot.departureTimeFormatted,computedAt:snapshot.clickedAt.toISOString(),
-      routeFingerprint:snapshot.idempotencyKey,
-    }});
+  const prepareLegReport = (snapshot:FreshEtaSnapshot, freshEtaPromise:Promise<FreshEtaRouteResult>)=>{
+    const actionSeq=directLegActionSeqRef.current;
+    const pair=snapshot;
     void freshEtaPromise.then((fresh) => {
       if (actionSeq !== directLegActionSeqRef.current) return;
       setRouteEstimate({
@@ -1578,6 +1573,8 @@ export default function DriverCockpit() {
         handleNavigateEventLeg(leg);
         return;
       }
+      legReportRef.current=null;
+      const seq=++directLegActionSeqRef.current;
       // Never send every stop to the navigator as a single continuous drive.
       if (!leg && ((schedule.routeWaypoints?.length || 0) > 2 ||
         (schedule.adminWaypoints?.length || 0) > 0 || (schedule.waypoints?.length || 0) > 0)) return;
@@ -1617,11 +1614,11 @@ export default function DriverCockpit() {
 
       try {
         const freshRes = await fetchFreshEtaRoute(snapshot);
-        setScheduleNaviFreshResult(freshRes);
+        if(seq===directLegActionSeqRef.current)setScheduleNaviFreshResult(freshRes);
       } catch {
         // Safe fallback handled gracefully
       } finally {
-        setIsScheduleNaviLoading(false);
+        if(seq===directLegActionSeqRef.current)setIsScheduleNaviLoading(false);
       }
       haptics.heavyTap();
     },
@@ -1659,6 +1656,9 @@ export default function DriverCockpit() {
       syncNavigationRouteToDrivingLog({ snapshot, routeResult: routeRes });
     }
 
+    const report=legReportRef.current;
+    legReportRef.current=null;
+    if(report)prepareLegReport(snapshot,report);
     try {
       await launchNavigationApp(
         snapshot.defaultNavi,
@@ -2121,6 +2121,7 @@ export default function DriverCockpit() {
         originId={origin?.id}
         defaultNavi={profile.defaultNavi}
         profile={profile}
+        bookingId={activeBookingId}
         onSelectStation={handleSelectGasStation}
       />
 
@@ -2231,7 +2232,7 @@ export default function DriverCockpit() {
         initialPlaceName={fieldKnowledgeInitialPlace}
       />
 
-      {/* VIP Airport Nameboard & English Guest Card Modal */}
+      {/* VIP Airport Nameboard Modal */}
       <VipNameboardModal
         isOpen={isNameboardOpen}
         onClose={() => setIsNameboardOpen(false)}
@@ -2243,12 +2244,14 @@ export default function DriverCockpit() {
       <NaviDrivingLogConfirmModal
         isOpen={isScheduleNaviConfirmOpen}
         onClose={() => {
+          ++directLegActionSeqRef.current;
+          legReportRef.current=null;
           setIsScheduleNaviConfirmOpen(false);
           setIsScheduleNaviLoading(false);
         }}
-        originName={origin?.shortName || origin?.name}
-        destinationName={destination?.shortName || destination?.name}
-        destinationAddress={destination?.address}
+        originName={scheduleNaviSnapshot?.origin.shortName || scheduleNaviSnapshot?.origin.name}
+        destinationName={scheduleNaviSnapshot?.destination.shortName || scheduleNaviSnapshot?.destination.name || ''}
+        destinationAddress={scheduleNaviSnapshot?.destination.address}
         departureTime={scheduleNaviSnapshot?.departureTimeFormatted}
         etaText={
           scheduleNaviFreshResult?.etaFormatted && scheduleNaviFreshResult.etaFormatted !== '--:--'

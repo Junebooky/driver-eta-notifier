@@ -1,8 +1,5 @@
 import type { FieldKnowledgeItem } from '@/types/fieldKnowledge';
-import type { RouteStopItem } from '@/utils/drivingLog';
 import { fieldKnowledgeGuideRows } from '@/utils/fieldKnowledgeGuideDisplay';
-
-export type QuickDrivingStage = 'clock_in' | 'departure' | 'arrival' | 'waiting' | 'pickup' | 'dropoff' | 'clock_out';
 
 const PLACEHOLDER_PLATES = new Set(['', '차량미등록', '미등록', '미배정', '없음', '-']);
 
@@ -56,44 +53,6 @@ export function formatCurrentKstHHmm(now: Date = new Date()): string {
   const hour = parts.find((p) => p.type === 'hour')?.value ?? '00';
   const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
   return `${hour === '24' ? '00' : hour}:${minute}`;
-}
-
-export function buildQuickStageStop(
-  stage: Exclude<QuickDrivingStage, 'clock_in' | 'clock_out'>,
-  options: {
-    now?: Date;
-    currentLocationName?: string;
-    currentDestinationName?: string;
-  } = {}
-): RouteStopItem {
-  const time = formatCurrentKstHHmm(options.now);
-  const cleanLoc = (options.currentLocationName || '').trim();
-  const cleanDest = (options.currentDestinationName || '').trim();
-  const isGenericGps = !cleanLoc || cleanLoc === '현위치' || cleanLoc === '현재 위치';
-
-  let place = '';
-  let memo = '';
-
-  if (stage === 'departure' || stage === 'arrival') {
-    place = !isGenericGps ? cleanLoc : '장소 확인 필요';
-    memo = stage === 'departure' ? '출발' : '도착';
-  } else if (stage === 'waiting') {
-    place = !isGenericGps ? cleanLoc : cleanDest || '대기 장소';
-    memo = '대기 도착';
-  } else if (stage === 'pickup') {
-    place = !isGenericGps ? cleanLoc : cleanDest || '픽업 장소';
-    memo = '고객 승차';
-  } else {
-    place = cleanDest || (!isGenericGps ? cleanLoc : '도착 장소');
-    memo = '고객 하차';
-  }
-
-  return {
-    id: `stage-${stage}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    time,
-    place,
-    memo,
-  };
 }
 
 function normalizePlaceToken(value?: string | null): string {
@@ -174,40 +133,6 @@ export function extractLatestReviewReason(params: {
   );
   return String(latest?.message || '').trim();
 }
-
-export interface VipGuestPhraseCard {
-  id: string;
-  koTitle: string;
-  enText: string;
-  koSub: string;
-}
-
-export const VIP_GUEST_PHRASE_CARDS: readonly VipGuestPhraseCard[] = [
-  {
-    id: 'welcome',
-    koTitle: '환영 · 짐 도움',
-    enText: 'Welcome to Korea.\nMay I assist you with your luggage?',
-    koSub: '한국에 오신 것을 환영합니다. 짐을 도와드릴까요?',
-  },
-  {
-    id: 'curb',
-    koTitle: '차량 이동 안내',
-    enText: 'Please wait a moment here.\nI will bring the vehicle right to the entrance.',
-    koSub: '잠시 여기서 기다려 주세요. 차량을 바로 입구 앞으로 가져오겠습니다.',
-  },
-  {
-    id: 'depart',
-    koTitle: '출발 · 편의 안내',
-    enText: 'We are ready to depart.\nPlease let me know if you need anything.',
-    koSub: '출발 준비되었습니다. 필요하신 점이 있으면 편하게 말씀해 주세요.',
-  },
-  {
-    id: 'temp',
-    koTitle: '실내 온도 문의',
-    enText: 'Is the cabin temperature comfortable for you?',
-    koSub: '차량 실내 온도는 괜찮으신가요?',
-  },
-] as const;
 
 /**
  * Formats a VIP nameboard display string from honorific and guest name.

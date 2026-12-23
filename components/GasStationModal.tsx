@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { GasStation, NaviProvider, DriverProfile } from '@/types';
 import { X, Fuel, Zap, DollarSign, Navigation, RefreshCw, AlertCircle } from 'lucide-react';
 import { haptics } from '@/utils/haptics';
-import { launchNavigationApp } from '@/utils/navigation';
+import { PointNavigation } from './driver/PointNavigation';
 
 interface GasStationModalProps {
   isOpen: boolean;
@@ -14,6 +14,7 @@ interface GasStationModalProps {
   originId?: string;
   defaultNavi: NaviProvider;
   profile: DriverProfile;
+  bookingId?:string;
   onSelectStation: (station: GasStation, autoLaunch?: boolean) => void;
 }
 
@@ -142,10 +143,11 @@ export const GasStationModal: React.FC<GasStationModalProps> = ({
   currentLat,
   currentLng,
   originId,
-  defaultNavi,
+  bookingId,
   profile,
   onSelectStation,
 }) => {
+  const [target,setTarget]=useState<GasStation>();
   const [sortFilter, setSortFilter] = useState<SortFilter>('FASTEST');
   const [stations, setStations] = useState<GasStation[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -263,21 +265,17 @@ export const GasStationModal: React.FC<GasStationModalProps> = ({
     e.stopPropagation();
     haptics.successPulse();
 
-    // 1. 단톡방 보고 텍스트 자동 복사
-    copyReportToClipboard(station);
-
-    // 2. 대시보드 목적지 백그라운드 동기화
-    onSelectStation(station, true);
-
-    // 3. 즉시 설정된 내비게이션 앱 딥링크 실행
-    launchNavigationApp(defaultNavi, {
-      name: station.name,
-      lat: station.lat,
-      lng: station.lng,
-    });
-
-    onClose();
+    setTarget(station);
   };
+
+  if(target)return <PointNavigation profile={profile} bookingId={bookingId}
+    destination={{name:target.name,lat:target.lat,lng:target.lng}}
+    cancel={()=>setTarget(undefined)} confirm={()=>{
+      copyReportToClipboard(target);
+      onSelectStation(target,true);
+      setTarget(undefined);
+      onClose();
+    }}/>;
 
   // 카드 터치 시: 단톡방 보고 자동 복사 + 대시보드 목적지 설정 + 모달 닫기
   const handleCardClick = (station: GasStation) => {

@@ -214,7 +214,7 @@ const AddScheduleModalContent: React.FC<{
       {/* Header */}
       <div className="flex items-center justify-between px-5 pt-5 pb-2 bg-[#F6F8FC]">
         <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">
-          {editingStop ? '일정 수정' : '일정 추가'}
+          {editingStop ? '경로 수정' : '경로 추가'}
         </h2>
         <button
           type="button"
@@ -278,6 +278,7 @@ const AddScheduleModalContent: React.FC<{
           </div>
 
           {/* Live Search Suggestions Dropdown */}
+          {place.trim() && !point.lat && !isSearching && <p className="mt-2 text-xs text-slate-500">검색 결과를 선택하면 지도에도 표시됩니다.</p>}
           {isSearching && (
             <div className="flex items-center gap-2 mt-2 px-3 py-2 text-xs text-slate-400">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1E60F3]" />

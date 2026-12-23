@@ -38,7 +38,7 @@ export function LogMap({stops,date,clockIn,submitted}:Props){
       <ChevronDown size={16} className={'ml-auto '+(expanded?'rotate-180':'')}/>
     </button>
     {expanded && <div className="mx-auto max-w-lg px-2 pb-3">
-      {!available ? <p className="px-2 leading-5">저장된 좌표가 없습니다. 장소 검색 결과를 선택하거나 현재 위치로 출발·도착을 기록해 주세요.</p>
+      {!available ? <p className="px-2 leading-5">저장된 좌표가 없습니다. 경로 추가에서 장소 검색 결과를 선택해 주세요.</p>
       : current ? <>
         <img className="w-full rounded-xl" src={current.url} alt={date+' 운행 동선과 시간별 장소'}/>
         <div className="space-y-1 px-1 pt-2 leading-5">

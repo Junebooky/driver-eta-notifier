@@ -55,7 +55,7 @@ export const NaviDrivingLogConfirmModal: React.FC<NaviDrivingLogConfirmModalProp
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm select-none driver-modal-backdrop"
+      className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm select-none driver-modal-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           haptics.lightTap();
@@ -64,7 +64,7 @@ export const NaviDrivingLogConfirmModal: React.FC<NaviDrivingLogConfirmModalProp
       }}
     >
       <div
-        className="relative w-full max-w-[390px] bg-white rounded-[28px] shadow-2xl p-5 sm:p-6 text-slate-900 border border-slate-100/80 overflow-hidden driver-modal-card"
+        className="relative w-full max-w-[390px] bg-white rounded-[28px] shadow-2xl p-5 sm:p-6 text-slate-900 border border-slate-100/80 max-h-[94dvh] overflow-y-auto driver-modal-card"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 1. Top Section: Header & 3D Calendar Illustration */}
@@ -83,7 +83,7 @@ export const NaviDrivingLogConfirmModal: React.FC<NaviDrivingLogConfirmModalProp
                 이 경로를 운행일지에 추가할까요?
               </h3>
               <p className="text-xs text-slate-500 font-medium leading-relaxed mt-1.5">
-                운행일지에 바로 담아둘까요?
+                기록하면 출발 시각과 경로가 일지에 쌓입니다.
 
               </p>
             </div>

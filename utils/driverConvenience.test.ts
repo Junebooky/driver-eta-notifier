@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
-  buildQuickStageStop,
   extractLatestReviewReason,
   formatCurrentKstHHmm,
   formatVipNameboardText,
@@ -11,7 +10,6 @@ import {
   normalizePlateKey,
   isDrivingLogIsoDate,
   isPriorVehicleOdometer,
-  VIP_GUEST_PHRASE_CARDS,
 } from './driverConvenience';
 import type { FieldKnowledgeItem } from '@/types/fieldKnowledge';
 
@@ -46,26 +44,6 @@ test('formatCurrentKstHHmm formats UTC date in Asia/Seoul timezone', () => {
   assert.equal(formatCurrentKstHHmm(new Date('2026-12-17T00:15:00Z')), '09:15');
   // 2026-12-17T15:05:00Z == 00:05 KST next day
   assert.equal(formatCurrentKstHHmm(new Date('2026-12-17T15:05:00Z')), '00:05');
-});
-
-test('buildQuickStageStop builds chronological stage stops with real place names', () => {
-  const now = new Date('2026-12-17T01:30:00Z'); // 10:30 KST
-  const waiting = buildQuickStageStop('waiting', {
-    now,
-    currentLocationName: '웨스틴 서울 파르나스',
-    currentDestinationName: '인천공항 T2',
-  });
-  assert.equal(waiting.time, '10:30');
-  assert.equal(waiting.place, '웨스틴 서울 파르나스');
-  assert.equal(waiting.memo, '대기 도착');
-
-  const dropoff = buildQuickStageStop('dropoff', {
-    now,
-    currentLocationName: '현위치',
-    currentDestinationName: '인천공항 T2',
-  });
-  assert.equal(dropoff.place, '인천공항 T2');
-  assert.equal(dropoff.memo, '고객 하차');
 });
 
 test('matchFieldKnowledgeForPlace matches destination cleanly and extracts concise guide line', () => {
@@ -135,7 +113,8 @@ test('Vehicle-scoped odometer lookup and driver convenience UI contracts', () =>
   assert.match(modalSrc, /lastOdometerResult\?\.scope === odometerScope/);
   assert.match(modalSrc, /if \(abort\.signal\.aborted\) return/);
   assert.match(modalSrc, /if \(!lastVehicleOdometer \|\| logData\.startKm\) return/);
-  assert.match(modalSrc, /원탭 단계 기록/);
+  assert.doesNotMatch(modalSrc, /원탭 단계 기록|handleQuickDrivingStage/);
+  for(const label of ['출근 시각','퇴근 시각','경로 추가'])assert.ok(modalSrc.includes(label));
   assert.match(modalSrc, /본사에서 운행일지 보완을 요청했습니다/);
 
   const cockpitSrc = fs.readFileSync(path.join(root, 'components/DriverCockpit.tsx'), 'utf8');
@@ -147,14 +126,12 @@ test('Vehicle-scoped odometer lookup and driver convenience UI contracts', () =>
   assert.match(modalSrc, /계기판 촬영/);
 });
 
-test('VIP Nameboard formatting and English phrase cards', () => {
+test('VIP nameboard formatting and LED controls', () => {
   assert.equal(formatVipNameboardText('John Smith', 'Mr.'), 'Mr. John Smith');
   assert.equal(formatVipNameboardText('Mr. John Smith', 'Mr.'), 'Mr. John Smith');
   assert.equal(formatVipNameboardText('Balenciaga', ''), 'Balenciaga');
   assert.equal(formatVipNameboardText('   ', 'Mr.'), 'VIP GUEST');
-  assert.ok(VIP_GUEST_PHRASE_CARDS.length >= 4);
-  for (const card of VIP_GUEST_PHRASE_CARDS) {
-    assert.ok(card.enText.trim().length > 10);
-    assert.ok(card.koSub.trim().length > 5);
-  }
+  const board=fs.readFileSync('components/VipNameboardModal.tsx','utf8');
+  assert.doesNotMatch(board,/영문 안내|VIP_GUEST_PHRASE_CARDS/);
+  assert.match(board,/LED/);
 });

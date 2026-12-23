@@ -1,5 +1,5 @@
 'use client';
-import { attachQuickPlace, locateQuickStop, unknownPlace } from '@/utils/quickStop';
+import { unknownPlace } from '@/utils/quickStop';
 import { MonthlyStatsButton } from './driver/MonthlyStats';
 import { TripReview, type ReviewAction } from './driver/TripReview';
 import { ExpenseModal } from './ExpenseModal';
@@ -58,15 +58,12 @@ import { findVipVehicle } from '@/utils/vehicleData';
 import { REPORT_SERVICE_TYPES, type ReportServiceType } from '@/utils/reportServiceTypes';
 import { useTenantPresentation } from '@/components/taas/TenantPresentation';
 import {
-  buildQuickStageStop,
   compressImageFileToDataUrl,
   extractLatestReviewReason,
-  formatCurrentKstHHmm,
   normalizePlateKey,
   isDrivingLogIsoDate,
   isPriorVehicleOdometer,
   type PriorVehicleOdometer,
-  type QuickDrivingStage,
 } from '@/utils/driverConvenience';
 
 function resolveDriverAvatarFallback(name?: string | null): string {
@@ -697,8 +694,6 @@ const DrivingLogModalContent: React.FC<{
     if (logData.isDemoFixture) { alert('샘플 운행일지는 본사에 제출할 수 없습니다. 실제 운행 기록으로 전환해 주세요.'); return; }
     if (isSubmittingLog) return;
     if (!navigator.onLine) { showToast('인터넷에 연결한 후 직접 제출해 주세요.'); return; }
-    for(const request of lookups.current.values())request.abort();
-    setLocating([]);
     setIsSubmittingLog(true);
     haptics.selection();
 
@@ -816,77 +811,13 @@ const DrivingLogModalContent: React.FC<{
     return () => abort.abort();
   }, [odometerScope, effectivePlateKey, effectiveCarNumber, logData.rawDate, logData.isDemoFixture]);
 
-  const [useLocation,setUseLocation]=useState(true);
-  const [latestId,setLatestId]=useState('');
-  const [locating,setLocating]=useState<string[]>([]);
-  const lookups=useRef(new Map<string,AbortController>());
-  const lastTap=useRef<{stage:QuickDrivingStage;at:number} | null>(null);
   const mapBeforeSearch=useRef(selectedLocationFromMap);
-  const latest=logData.stops.find(stop=>stop.id===latestId);
-  useEffect(()=>{
-    const pending=lookups.current;
-    return ()=>{for(const request of pending.values())request.abort();pending.clear();};
-  },[logData.rawDate,bookingId]);
   const editRecord=(stop:RouteStopItem)=>{
-    lookups.current.get(stop.id)?.abort();
-    setLocating(ids=>ids.filter(id=>id!==stop.id));
     mapBeforeSearch.current=selectedLocationFromMap;
     setEditingStop(stop);
     setActiveMenuStopId(null);
     setIsAddStopOpen(true);
   };
-  const handleQuickDrivingStage = (stage: QuickDrivingStage) => {
-    if(logData.status!=='draft' || isSubmittingLog)return;
-    const now=new Date();
-    if(lastTap.current?.stage===stage && now.getTime()-lastTap.current.at<1500)return;
-    lastTap.current={stage,at:now.getTime()};
-    haptics.selection();
-    const nowTime = formatCurrentKstHHmm(now);
-    if (stage === 'clock_in') {
-      handleTimeChange('clockIn', nowTime);
-      showToast(`출근 시각(${nowTime})이 기록되었습니다.`);
-      return;
-    }
-    if (stage === 'clock_out') {
-      handleTimeChange('clockOut', nowTime);
-      showToast(`퇴근 시각(${nowTime})이 기록되었습니다.`);
-      return;
-    }
-    const stop=buildQuickStageStop(stage,{now,currentLocationName:unknownPlace});
-    setLatestId(stop.id);
-    persistDraftState(prev=>({
-      ...prev,stops:sortRouteStopsChronologically([...prev.stops,stop]),
-    }));
-    showToast(stop.time+' '+stop.memo+' 기록');
-    if(!useLocation || logData.isDemoFixture || !navigator.onLine)return;
-    const controller=new AbortController();
-    lookups.current.set(stop.id,controller);
-    setLocating(ids=>[...ids,stop.id]);
-    const signal=controller.signal;
-    const timer=setTimeout(()=>{
-      controller.abort();
-      setLocating(ids=>ids.filter(id=>id!==stop.id));
-    },12000);
-    const finish=()=>{
-      clearTimeout(timer);
-      lookups.current.delete(stop.id);
-      if(!controller.signal.aborted)setLocating(ids=>ids.filter(id=>id!==stop.id));
-    };
-    signal.addEventListener('abort',finish,{once:true});
-    void locateQuickStop(signal).then(location=>{
-      if(signal.aborted || !location)return;
-      persistDraftState(prev=>{
-        if(prev.status!=='draft' || prev.isDemoFixture || prev.rawDate!==logData.rawDate ||
-          prev.bookingId!==logData.bookingId)return prev;
-        const stops=attachQuickPlace(prev.stops,stop,location);
-        return stops===prev.stops ? prev : {...prev,stops};
-      });
-    }).catch(()=>{/* Keep the original time available for manual place entry. */}).finally(()=>{
-      signal.removeEventListener('abort',finish);
-      if(!signal.aborted)finish();
-    });
-  };
-
   const handleApplyVehicleLastOdometer = () => {
     if (!lastVehicleOdometer || logData.startKm) return;
     haptics.selection();
@@ -1235,45 +1166,6 @@ const DrivingLogModalContent: React.FC<{
               </button>
             </div>
 
-            {logData.status==='draft' && <div className="space-y-2 pt-1">
-              <div className="flex flex-wrap items-center justify-between gap-1">
-                <span className="text-xs font-semibold text-slate-600">원탭 단계 기록</span>
-                <label className="flex min-h-9 items-center gap-1.5 text-xs text-slate-600">
-                  <input type="checkbox" className="size-4 accent-[#1E60F3]" checked={useLocation}
-                    onChange={event=>{
-                      setUseLocation(event.target.checked);
-                      if(!event.target.checked){
-                        for(const request of lookups.current.values())request.abort();
-                        setLocating([]);
-                      }
-                    }}/>현재 위치로 장소 입력
-                </label>
-              </div>
-              {useLocation && <p className="text-[11px] text-slate-500">버튼을 누른 지점의 좌표가 운행일지에 함께 저장됩니다.</p>}
-              {([
-                [['departure','출발'],['arrival','도착'],['waiting','대기']],
-                [['clock_in','출근'],['pickup','승차'],['dropoff','하차'],['clock_out','퇴근']],
-              ] as const).map(group=>(
-                <div key={group[0][0]} className="flex gap-1.5">
-                  {group.map(([id,label])=>(
-                    <button type="button" key={id} disabled={isSubmittingLog}
-                      onClick={()=>handleQuickDrivingStage(id)}
-                      className={`min-h-11 flex-1 rounded-xl text-sm font-semibold shadow-sm active:bg-slate-100 ${
-                        (id==='clock_in' ? logData.clockIn : id==='clock_out' ? logData.clockOut : latest?.id.startsWith('stage-'+id+'-'))
-                          ? 'bg-[#EEF4FF] text-[#1E60F3]' : 'bg-white text-slate-700'
-                      }`}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              ))}
-              {latest && <button type="button" onClick={()=>editRecord(latest)}
-                aria-label="최근 기록 수정" className="flex w-full items-center gap-2 rounded-xl bg-white p-3 text-left text-xs text-slate-700">
-                <span className="shrink-0 font-semibold tabular-nums">{latest.time} {latest.memo}</span>
-                <span aria-live="polite" className="min-w-0 flex-1 truncate">{locating.includes(latest.id)?'위치 확인 중…':latest.place}</span>
-                <Pencil size={15} className="shrink-0 text-[#1E60F3]"/>
-              </button>}
-            </div>}
           </section>
 
           {/* 4. 주행거리 일체형 입력 컨테이너 */}
@@ -1381,6 +1273,7 @@ const DrivingLogModalContent: React.FC<{
                   type="button"
                   onClick={() => {
                     haptics.lightTap();
+                    mapBeforeSearch.current=selectedLocationFromMap;
                     setEditingStop(null);
                     setIsAddStopOpen(true);
                   }}
@@ -1447,7 +1340,7 @@ const DrivingLogModalContent: React.FC<{
                         {/* Location Place Name & Inconsistency Warning */}
                         <div className="min-w-0 flex-1 pl-0.5 pb-3">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-bold text-slate-800 truncate block">{stop.place}</span>
+                            <span className="font-bold text-slate-800 truncate block">{stop.isDraftNavigation && !stop.time ? (stop.mapOrigin?.name || '출발')+' → ':''}{stop.place}</span>
                             {!consistency.isConsistent && (
                               <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded font-medium shrink-0">
                                 {consistency.warning}
@@ -1524,15 +1417,16 @@ const DrivingLogModalContent: React.FC<{
                 type="button"
                 onClick={() => {
                   haptics.lightTap();
+                  mapBeforeSearch.current=selectedLocationFromMap;
                   setEditingStop(null);
                   setIsAddStopOpen(true);
                 }}
                 className="w-full border border-dashed border-slate-200 hover:border-[#1E60F3] rounded-2xl p-6 text-center bg-[#FBFDFF] hover:bg-blue-50/20 transition-all cursor-pointer group space-y-2.5"
               >
-                <p className="text-xs font-semibold text-slate-500">오늘 배차된 운행 일정이 없어요</p>
+                <p className="text-xs font-semibold text-slate-500">경로를 추가하면 시간순으로 지도에 표시됩니다.</p>
                 <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white border border-slate-100 group-hover:border-[#1E60F3] text-xs font-extrabold text-[#1E60F3] shadow-[0_3px_10px_rgba(15,23,42,0.05)] transition-all">
                   <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                  <span>첫 번째 일정 추가하기</span>
+                  <span>경로 추가</span>
                 </span>
               </button>
             )}
@@ -1669,7 +1563,7 @@ const DrivingLogModalContent: React.FC<{
         onSave={handleSaveStop}
         editingStop={editingStop}
         onOpenMapSearch={onOpenLocationSearch}
-        selectedLocationFromMap={editingStop && mapBeforeSearch.current===selectedLocationFromMap ? null : selectedLocationFromMap}
+        selectedLocationFromMap={mapBeforeSearch.current===selectedLocationFromMap ? null : selectedLocationFromMap}
       />
 
       {/* iOS-style Wheel & Direct Input Time Picker Modal (출근 시각 설정 / 퇴근 시각 설정) */}

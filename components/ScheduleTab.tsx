@@ -1140,7 +1140,7 @@ ${scheduleItemsFormatted}`;
                   <ScheduleCard
                     departure={item.isAcknowledged && item.status==='confirmed' && (!item.operation_status || item.operation_status==='ready') &&
                       Date.parse(item.date+'T'+item.pickup_time.slice(0,5)+':00+09:00')>Date.now() &&
-                      <DepartureAlert key={item.id+':'+item.version} feed={departures} item={item} presets={presets} navi={profile.defaultNavi}/>}
+                      <DepartureAlert key={item.id+':'+item.version} feed={departures} item={item} presets={presets} profile={profile}/>}
                     pendingPhase={blocked?'blocked':chain.length?'waiting':undefined}
                     item={item}
                     onOpenLog={onOpenLog}

@@ -261,7 +261,7 @@ export const QuickActionBar: React.FC<QuickActionBarProps> = ({
           </div>
         </div>
 
-        {/* Sleek Full-Width VIP Nameboard & Foreign Guest Card Strip */}
+        {/* Sleek Full-Width VIP Nameboard Strip */}
         {onOpenNameboardModal && (
           <button
             type="button"
@@ -276,7 +276,7 @@ export const QuickActionBar: React.FC<QuickActionBarProps> = ({
                 <Sparkles className="w-3.5 h-3.5" />
               </div>
               <span className="text-xs font-extrabold text-slate-800 group-hover:text-[#1E60F3] truncate">
-                VIP 공항 피켓 · 영문 안내 카드
+                공항 픽업 LED 피켓
               </span>
             </div>
             <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#1E60F3] shrink-0" />
