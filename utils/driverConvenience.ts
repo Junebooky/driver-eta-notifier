@@ -2,7 +2,7 @@ import type { FieldKnowledgeItem } from '@/types/fieldKnowledge';
 import type { RouteStopItem } from '@/utils/drivingLog';
 import { fieldKnowledgeGuideRows } from '@/utils/fieldKnowledgeGuideDisplay';
 
-export type QuickDrivingStage = 'clock_in' | 'waiting' | 'pickup' | 'dropoff' | 'clock_out';
+export type QuickDrivingStage = 'clock_in' | 'departure' | 'arrival' | 'waiting' | 'pickup' | 'dropoff' | 'clock_out';
 
 const PLACEHOLDER_PLATES = new Set(['', '차량미등록', '미등록', '미배정', '없음', '-']);
 
@@ -59,7 +59,7 @@ export function formatCurrentKstHHmm(now: Date = new Date()): string {
 }
 
 export function buildQuickStageStop(
-  stage: 'waiting' | 'pickup' | 'dropoff',
+  stage: Exclude<QuickDrivingStage, 'clock_in' | 'clock_out'>,
   options: {
     now?: Date;
     currentLocationName?: string;
@@ -74,7 +74,10 @@ export function buildQuickStageStop(
   let place = '';
   let memo = '';
 
-  if (stage === 'waiting') {
+  if (stage === 'departure' || stage === 'arrival') {
+    place = !isGenericGps ? cleanLoc : '장소 확인 필요';
+    memo = stage === 'departure' ? '출발' : '도착';
+  } else if (stage === 'waiting') {
     place = !isGenericGps ? cleanLoc : cleanDest || '대기 장소';
     memo = '대기 도착';
   } else if (stage === 'pickup') {

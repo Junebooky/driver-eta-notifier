@@ -2005,9 +2005,7 @@ export default function DriverCockpit() {
             onOpenProfileModal={() => setIsProfileModalOpen(true)}
             onUpdateProfile={updateProfile}
             onOpenLocationSearch={() => { setIsSelectingForSchedule(true); setIsLocationSearchOpen(true); }}
-            selectedLocationFromMap={selectedLocationForSchedule}
-            currentLocationName={origin?.shortName || origin?.name}
-            currentDestinationName={destination?.shortName || destination?.name} />
+            selectedLocationFromMap={selectedLocationForSchedule} />
         </div>}
         <DriverBottomNav activeTab={activeTab} onSelect={selectDriverTab} isHidden={isBarsHidden} />
       </div>

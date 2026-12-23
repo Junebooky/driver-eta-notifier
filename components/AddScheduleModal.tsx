@@ -80,7 +80,7 @@ const AddScheduleModalContent: React.FC<{
     () => selectedLocationFromMap?.name || editingStop?.place || ''
   );
   const [address, setAddress] = useState(
-    () => selectedLocationFromMap?.address || editingStop?.address || ''
+    () => selectedLocationFromMap ? selectedLocationFromMap.address || '' : editingStop?.address || ''
   );
   const [memo, setMemo] = useState(editingStop?.memo || '');
   const [timeError, setTimeError] = useState<string | null>(null);
@@ -131,6 +131,7 @@ const AddScheduleModalContent: React.FC<{
   const handlePlaceChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setPlace(val);
+    setAddress('');
 
     if (searchTimeoutRef.current) {
       clearTimeout(searchTimeoutRef.current);

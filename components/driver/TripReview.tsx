@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
+import { unknownPlace } from '@/utils/quickStop';
 import { loadExpenses } from '@/utils/expense';
 import { reviewTrip, reviewExpenses } from '@/utils/tripReview';
 import type { DrivingLogData } from '@/utils/drivingLog';
 
-export type ReviewAction = 'clockIn'|'clockOut'|'mileage'|'expenses'|'submit'|'close';
+export type ReviewAction = 'place'|'clockIn'|'clockOut'|'mileage'|'expenses'|'submit'|'close';
 
 export function TripReview({ log, driverId, bookingId, onAction }: {
   log: DrivingLogData; driverId?: string; bookingId?: string; onAction: (action: ReviewAction) => void;
@@ -39,7 +40,9 @@ export function TripReview({ log, driverId, bookingId, onAction }: {
 
   const trip = reviewTrip(log);
   const details = expenses && expenses !== 'error' ? expenses : null;
+  const missing=log.stops.filter(stop=>stop.place===unknownPlace).length;
   const rows = [
+    ...(missing ? [['운행 장소',missing+'건 확인 필요','place',true] as const] : []),
     ['근무 시간', trip.time, trip.timeIssue || 'clockOut', !!trip.timeIssue],
     ['주행거리', trip.mileage, 'mileage', trip.mileageIssue],
     ['경비', details ? (details.count ? details.count + '건 · ' + details.total.toLocaleString('ko-KR') + '원' : '등록 내역 없음')
