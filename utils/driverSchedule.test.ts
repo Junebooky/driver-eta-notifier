@@ -36,6 +36,7 @@ test('driver registrations use the authenticated driver, live vehicle and shared
     assert.equal((await POST(request({...payload,driver_id:'other'}))).status,403);
     assert.equal((await POST(request({...payload,vehicle_id:'unknown'}))).status,400);
     assert.equal((await POST(request({...payload,end_date:payload.date}))).status,400);
+    assert.equal((await POST(request({...payload,waypoints:[{name:'잘못된 좌표',lat:null,lng:127}]}))).status,400);
     const res=await POST(request(payload));const {schedule:s,error}=await res.json();
     assert.equal(res.status,200,error);
     assert.equal(s.driver_id,id);assert.equal(s.driver_name,identity.driverName);
@@ -46,7 +47,7 @@ test('driver registrations use the authenticated driver, live vehicle and shared
     assert.equal((await POST(request({...payload,notes:'different'}))).status,409);
     assert.equal(calls,1);
     replay=null;
-    const edit={...payload,id:s.id,version:s.version,notes:'수정'};
+    const edit={...payload,id:s.id,version:s.version,notes:'수정',waypoints:[{name:'경유',lat:37.5,lng:127,address:'테스트 주소'}]};
     assert.equal((await POST(request({...edit,version:10}))).status,409);
     const original=Object.assign({},row as Record<string,unknown>|null);
     for(const patch of [{driver_id:'other'},{operation_status:'boarded'},{schedule_meta:{}},{status:'completed'}]){
@@ -55,7 +56,14 @@ test('driver registrations use the authenticated driver, live vehicle and shared
     }
     row=original;
     const edited=await POST(request(edit));
-    assert.equal(edited.status,200);assert.equal((await edited.json()).schedule.version,2);
-    assert.equal(calls,2);
+    assert.equal(edited.status,200);
+    const updated=(await edited.json()).schedule;
+    assert.equal(updated.version,2);
+    assert.equal(updated.routeWaypoints[1].address,'테스트 주소');
+    replay=null;
+    const cleared=await POST(request({...edit,version:2,waypoints:[]}));
+    assert.equal(cleared.status,200);
+    assert.deepEqual((await cleared.json()).schedule.routeWaypoints,[]);
+    assert.equal(calls,3);
   }finally{db.from=from;db.rpc=rpc;}
 });

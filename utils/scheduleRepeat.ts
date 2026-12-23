@@ -1,3 +1,4 @@
+import { driverStops } from './driverWaypoints';
 import type { ScheduleItem } from '@/data/ferrariSchedules';
 
 export function shiftDay(date: string, days: number) {
@@ -17,8 +18,7 @@ export function repeatDates(date: string, end: string, step: number, count: numb
 export function canCopyTrip(item: ScheduleItem, driver?: string) {
   return !!driver && item.driver_id === driver && item.driver_registered === true &&
     item.intake_source === 'manual' && item.dispatch_status === 'published' &&
-    item.status !== 'cancelled' && !item.waypoints?.length && !item.adminWaypoints?.length &&
-    (item.routeWaypoints?.length ?? 0) <= 2;
+    item.status !== 'cancelled';
 }
 
 // Only prefill fields supported by the driver form. Never copy lifecycle or booking identifiers.
@@ -29,6 +29,7 @@ export function copyTrip(item: ScheduleItem, today: string): ScheduleItem {
     id:'', date, dateLabel:date, end_date:shiftDay(item.end_date || item.date, offset),
     pickup_time:item.pickup_time, end_time:item.end_time, dropoff_time:null, time_display:item.time_display,
     vehicle_id:item.vehicle_id, customer_name:item.customer_name, passenger:item.passenger,
+    waypoints:driverStops(item),
     flight:item.flight, notes:item.notes, status:'confirmed',
     origin_name:item.origin_name, origin_address:item.origin_address, origin_preset_id:item.origin_preset_id,
     origin_lat:item.origin_lat, origin_lng:item.origin_lng,

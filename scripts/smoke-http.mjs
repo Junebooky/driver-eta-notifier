@@ -241,7 +241,8 @@ try{
  assert.equal(subscription.subscription.driverId,undefined);
  console.log('PASS driver push ownership, public config, origin and endpoint policy');
  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
- const trip={driver_id:driverId,vehicle_id:vehicleId,customer_name:'테스트',date:today,end_date:today,
+ const waypoints=[{name:'호텔',address:'서울 중구 1',lat:37.5,lng:127.1},{name:'행사장',address:'서울 강남구 2',lat:37.6,lng:127.2}];
+ const trip={waypoints,driver_id:driverId,vehicle_id:vehicleId,customer_name:'테스트',date:today,end_date:today,
   pickup_time:'09:00',end_time:'19:00',origin_name:'출발',origin_lat:37,origin_lng:127,destination_name:'도착',destination_lat:38,destination_lng:127};
  const headers={origin:base,'idempotency-key':'isolated-registration'};
  assert.equal((await post('/api/driver/schedules',trip,driverCookie,{...headers,origin:'https://other.invalid'})).status,403);
@@ -254,6 +255,8 @@ try{
   assert.equal(view.id,saved.id);
   assert.equal(view.driver_id,driverId);
   assert.equal(view.driver_registered,true);
+  assert.deepEqual(view.routeWaypoints.map(p=>p.location),['출발','호텔','행사장','도착']);
+  assert.deepEqual(view.adminWaypoints.map(p=>p.address),waypoints.map(p=>p.address));
   assert.equal(view.isAcknowledged,true);
  }
  console.log('PASS driver-created trip visible to owner and HQ');

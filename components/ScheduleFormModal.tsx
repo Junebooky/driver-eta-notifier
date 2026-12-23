@@ -1,6 +1,8 @@
 'use client';
 
 import { repeatDates, shiftDay } from '@/utils/scheduleRepeat';
+import { driverStops, validDriverStop, maxDriverStops } from '@/utils/driverWaypoints';
+import { DriverStops } from './driver/DriverStops';
 import React, { useState, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ScheduleItem } from '@/data/ferrariSchedules';
@@ -178,7 +180,8 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   const [destination, setDestination] = useState<SelectedLocation | null>(null);
 
   // Standalone Location Search Modal Target: 'origin' | 'destination' | null
-  const [searchModalTarget, setSearchModalTarget] = useState<'origin' | 'destination' | null>(null);
+  const [stops,setStops] = useState<LocationPreset[]>([]);
+  const [searchModalTarget, setSearchModalTarget] = useState<'origin' | 'destination' | number | null>(null);
 
   // 3. Time & Details (Unified to '픽업')
   useEffect(()=>{if(saveError)errorRef.current?.scrollIntoView({block:'nearest'});},[saveError]);
@@ -235,6 +238,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
       setEndDate(existing?.end_date && existing.end_date!==date ? existing.end_date : '');
       setEndTime(existing?.end_time?.slice(0,5) || '');
       setCustomer(existing?.customer_name || '');
+      setStops(driverStops(existing));
       setOrigin(existing?.origin_name ? {name:existing.origin_name,address:existing.origin_address,lat:existing.origin_lat,lng:existing.origin_lng}:null);
       setDestination(existing?.destination_name ? {name:existing.destination_name,address:existing.destination_address,lat:existing.destination_lat,lng:existing.destination_lng}:null);
       setPickupTime(existing?.pickup_time?.slice(0,5) || '09:00');
@@ -293,6 +297,9 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
       return;
     }
 
+    if(stops.length>maxDriverStops || !stops.every(validDriverStop)){
+      setSaveError('경유지 이름과 위치를 확인해 주세요.');return;
+    }
     if(!vehicle || !customer.trim() || !endTime || (endDate || pickupDate)+endTime<=pickupDate+pickupTime){
       setSaveError('차량과 고객사를 입력하고 픽업 이후의 종료 일시를 선택해 주세요.');return;
     }
@@ -321,6 +328,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
 
     const newSchedule: ScheduleItem = {
       id: `manual_${Date.now()}`,
+      waypoints:stops,
       vehicle_id:vehicle, customer_name:customer.trim(),end_date:endDate||pickupDate,end_time:endTime,
       date: pickupDate,
       dateLabel: getIsoDateLabel(pickupDate),
@@ -472,7 +480,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
           {/* 2. 픽업 경로 (출발지 → 도착지) */}
           <div>
             <span className="block text-xs sm:text-[13px] font-extrabold text-[#0F172A] mb-1.5">
-              픽업 경로 (출발지 → 도착지)
+              운행 경로
             </span>
 
             <div className="space-y-2.5">
@@ -515,6 +523,8 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
                 </div>
                 <Search className="w-[18px] h-[18px] text-[#0055FF] shrink-0 stroke-[2.2]" />
               </div>
+
+              <DriverStops stops={stops} change={setStops} search={setSearchModalTarget} />
 
               {/* Destination Card */}
               <div
@@ -702,16 +712,24 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
       />
 
       {/* Standalone Location Search Modal (Child Layer: z-[110]) */}
-      {searchModalTarget && (
+      {searchModalTarget !== null && (
         <LocationSearchModal
-          isOpen={!!searchModalTarget}
+          isOpen={true}
           onClose={() => setSearchModalTarget(null)}
-          target={searchModalTarget}
+          target={typeof searchModalTarget==='number' ? 'waypoint' : searchModalTarget}
           presets={activePresets}
           homeLocation={homeLocation}
-          currentSelectedId={searchModalTarget === 'origin' ? origin?.presetId : destination?.presetId}
+          currentSelectedId={typeof searchModalTarget==='number' ? stops[searchModalTarget]?.id : searchModalTarget === 'origin' ? origin?.presetId : destination?.presetId}
           onSelectLocation={(loc: SelectedLocationData) => {
-            if (searchModalTarget === 'origin') {
+            if (typeof searchModalTarget === 'number') {
+              const next=[...stops];
+              next[searchModalTarget]={
+                id:loc.id || crypto.randomUUID(), name:loc.name || loc.shortName,
+                shortName:loc.shortName || loc.name, address:loc.address || loc.name,
+                lat:loc.lat, lng:loc.lng, category:'CUSTOM',
+              };
+              setStops(next);
+            } else if (searchModalTarget === 'origin') {
               setOrigin({
                 name: loc.shortName || loc.name,
                 address: loc.address || loc.name,

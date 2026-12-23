@@ -5,6 +5,7 @@ import { dispatchRequestContext } from '@/lib/dispatch/requestContext';
 import { upsertServerDispatchSchedule } from '@/lib/dispatch/scheduleServerStore';
 import { readFleetRegistry } from '@/lib/fleet/registryStore';
 import { mergeFleetRegistry } from '@/utils/fleetVehicleRegistry';
+import { driverItinerary } from '@/utils/driverWaypoints';
 import { driverView } from '@/utils/driverSchedule';
 
 const fail = (error:string, status=400) => NextResponse.json({ok:false,error},{status});
@@ -47,6 +48,12 @@ export async function POST(req:NextRequest) {
     if(!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180||(!lat&&!lng))
       return fail('출발지와 도착지를 검색해 선택해 주세요.');
   }
+  let routeWaypoints;
+  try {
+    routeWaypoints=driverItinerary(b,b.waypoints);
+  } catch {
+    return fail('경유지 이름과 위치를 확인해 주세요.');
+  }
   try {
     const vehicle=(await vehicles()).find(v=>v.uuid===b.vehicle_id);
     if(!vehicle) return fail('운행 가능한 등록 차량을 선택해 주세요.');
@@ -56,6 +63,7 @@ export async function POST(req:NextRequest) {
       vehicleModel:vehicle.model,vehicleNo:vehicle.plate,serviceMode:'with_driver',
       dispatchStatus:'published',intakeSource:'manual',publishedBy:'기사 직접 등록',
       date:b.date,endDate:b.end_date,pickupTime:b.pickup_time,endTime:b.end_time,
+      routeWaypoints,
       origin:b.origin_name,originAddress:b.origin_address,originLat:b.origin_lat,originLng:b.origin_lng,
       destination:b.destination_name,destinationAddress:b.destination_address,destinationLat:b.destination_lat,destinationLng:b.destination_lng,
       customerName:b.customer_name,passengerName:b.passenger,flightNumber:b.flight,notes:b.notes,
