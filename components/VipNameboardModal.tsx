@@ -1,13 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { X, Maximize2, MessageSquare, Sparkles, Moon, Sun } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Maximize2, Sparkles, Moon, Sun } from 'lucide-react';
 import { haptics } from '@/utils/haptics';
-import {
-  VIP_GUEST_PHRASE_CARDS,
-  formatVipNameboardText,
-  type VipGuestPhraseCard,
-} from '@/utils/driverConvenience';
+import { formatVipNameboardText } from '@/utils/driverConvenience';
+import { holdPicketWakeLock, PICKET_COLORS, type PicketColor, type PicketMotion, type PicketSpeed, type PicketWakeStatus } from '@/utils/vipPicket';
+import { VipPicketBoard } from '@/components/VipPicketBoard';
 
 interface VipNameboardModalProps {
   isOpen: boolean;
@@ -17,338 +15,186 @@ interface VipNameboardModalProps {
 }
 
 const HONORIFICS = ['', 'Mr.', 'Ms.', 'Dr.', 'VIP'] as const;
+const MOTIONS = [['auto','자동'],['scroll','흐르기'],['fixed','고정']] as const;
+const SPEEDS = [['slow','느리게'],['normal','보통'],['fast','빠르게']] as const;
+const COLORS = [['amber','앰버'],['white','화이트'],['ice','아이스 블루']] as const;
+const controlClass = (selected: boolean) => `min-h-9 rounded-xl px-2 py-1.5 text-xs font-bold transition-colors cursor-pointer ${selected ? 'bg-[#EEF4FF] text-[#1E60F3] border border-blue-200' : 'bg-slate-50 text-slate-600 border border-transparent'}`;
 
 export const VipNameboardModal: React.FC<VipNameboardModalProps> = ({
-  isOpen,
-  onClose,
-  defaultGuestName = '',
-  brandTitle = 'VIP LIMOUSINE KOREA',
-}) => {
-  const [activeTab, setActiveTab] = useState<'picket' | 'phrases'>('picket');
-  const [honorific, setHonorific] = useState<(typeof HONORIFICS)[number]>('');
-  const [guestName, setGuestName] = useState(defaultGuestName);
-  const [subtitle, setSubtitle] = useState(brandTitle);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
-  const [fullScreenMode, setFullScreenMode] = useState<'picket' | VipGuestPhraseCard | null>(null);
+  isOpen, onClose, defaultGuestName = '', brandTitle = 'VIP LIMOUSINE KOREA',
+}) => isOpen ? <OpenAirportPicket key={JSON.stringify([defaultGuestName,brandTitle])}
+  onClose={onClose} defaultGuestName={defaultGuestName} brandTitle={brandTitle}/> : null;
 
-  useEffect(() => {
-    if (!isOpen) {
-      setFullScreenMode(null);
-      return;
+// Remount when the modal closes or the assigned guest changes. Do not reuse
+// the previous passenger's custom sign for the next pickup.
+function OpenAirportPicket({onClose,defaultGuestName,brandTitle}: Required<Omit<VipNameboardModalProps,'isOpen'>>) {
+  const [mode,setMode] = useState<'led'|'classic'>('led');
+  const [honorific,setHonorific] = useState<(typeof HONORIFICS)[number]>('');
+  const [guestName,setGuestName] = useState(defaultGuestName);
+  const [subtitle,setSubtitle] = useState(brandTitle);
+  const [theme,setTheme] = useState<'dark'|'light'>('dark');
+  const [color,setColor] = useState<PicketColor>('amber');
+  const [motion,setMotion] = useState<PicketMotion>('auto');
+  const [speed,setSpeed] = useState<PicketSpeed>('normal');
+  const [full,setFull] = useState(false);
+  const [controls,setControls] = useState(true);
+  const [wake,setWake] = useState<PicketWakeStatus>('inactive');
+  const root = useRef<HTMLDivElement>(null);
+  const fullRef = useRef(false);
+  const wasNative = useRef(false);
+  const mounted = useRef(true);
+  const cta = useRef<HTMLButtonElement>(null);
+  const closeFull = () => {
+    fullRef.current = false;
+    wasNative.current = false;
+    setFull(false);
+    if (document.fullscreenElement === root.current && root.current) void document.exitFullscreen?.().catch(() => {});
+    window.requestAnimationFrame(() => cta.current?.focus());
+  };
+  const openFull = () => {
+    haptics.mediumTap();
+    fullRef.current = true;
+    setControls(true);
+    setFull(true);
+    const el = root.current;
+    // iOS / installed PWAs can still use the full viewport when native fullscreen is unsupported.
+    if (el && !document.fullscreenElement && el.requestFullscreen) {
+      try {
+        void el.requestFullscreen().then(() => {
+          if (!mounted.current || !fullRef.current) {
+            if (document.fullscreenElement === el) void document.exitFullscreen?.().catch(() => {});
+          } else if (document.fullscreenElement === el) wasNative.current = true;
+        }).catch(() => {});
+      } catch { /* viewport fallback */ }
     }
-    setGuestName((prev) => prev || defaultGuestName || '');
-    const origOverflow = document.body.style.overflow;
+  };
+  useEffect(() => {
+    mounted.current = true;
+    const el = root.current;
+    const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = origOverflow;
+    const onFullscreen = () => {
+      if (el && document.fullscreenElement === el) wasNative.current = true;
+      else if (wasNative.current) {
+        wasNative.current = false;
+        fullRef.current = false;
+        setFull(false);
+      }
     };
-  }, [isOpen, defaultGuestName]);
+    document.addEventListener('fullscreenchange',onFullscreen);
+    return () => {
+      mounted.current = false;
+      fullRef.current = false;
+      wasNative.current = false;
+      document.body.style.overflow = previous;
+      document.removeEventListener('fullscreenchange',onFullscreen);
+      if (el && document.fullscreenElement === el) void document.exitFullscreen?.().catch(() => {});
+    };
+  }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (fullRef.current) closeFull();
+      else onClose();
+    };
+    window.addEventListener('keydown',onKey);
+    return () => window.removeEventListener('keydown',onKey);
+  }, [onClose]);
+  useEffect(() => {
+    if (!full) { setWake('inactive'); return; }
+    return holdPicketWakeLock(document, navigator.wakeLock?.request ? () => navigator.wakeLock.request('screen') : null, setWake);
+  }, [full]);
+  useEffect(() => {
+    if (!full || !controls) return;
+    const id = window.setTimeout(() => setControls(false), 4000);
+    return () => window.clearTimeout(id);
+  }, [full,controls]);
 
-  if (!isOpen) return null;
-
-  const displayBoardName = formatVipNameboardText(guestName, honorific);
-
-  // Full-screen luxury display mode (for holding up at airport arrivals or showing phrase to VIP guest)
-  if (fullScreenMode) {
-    const isDark = theme === 'dark';
-    const isPicket = fullScreenMode === 'picket';
-    const fontSizeClass = isPicket
-      ? displayBoardName.length > 18
-        ? 'text-4xl sm:text-6xl'
-        : displayBoardName.length > 10
-          ? 'text-5xl sm:text-7xl'
-          : 'text-6xl sm:text-8xl'
-      : 'text-3xl sm:text-5xl';
-
-    return (
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="VIP 전체화면 안내"
-        onClick={() => {
-          haptics.lightTap();
-          setFullScreenMode(null);
-        }}
-        className={`fixed inset-0 z-[70] flex flex-col items-center justify-center p-8 text-center select-none cursor-pointer transition-colors ${
-          isDark ? 'bg-[#0B1220] text-white' : 'bg-white text-[#0F172A]'
-        }`}
-      >
-        <div className="max-w-3xl w-full space-y-6">
-          {isPicket ? (
-            <>
-              {subtitle.trim() && (
-                <p
-                  className={`text-xs sm:text-sm font-bold tracking-[0.28em] uppercase ${
-                    isDark ? 'text-amber-300/90' : 'text-[#1E60F3]'
-                  }`}
-                >
-                  {subtitle.trim()}
-                </p>
-              )}
-              <h1 className={`${fontSizeClass} font-black tracking-tight leading-tight break-words`}>
-                {displayBoardName}
-              </h1>
-              <div
-                className={`mx-auto h-0.5 w-16 rounded-full ${
-                  isDark ? 'bg-amber-300/40' : 'bg-slate-200'
-                }`}
-              />
-            </>
-          ) : (
-            <>
-              <p
-                className={`text-xs sm:text-sm font-bold tracking-[0.2em] uppercase ${
-                  isDark ? 'text-blue-300' : 'text-[#1E60F3]'
-                }`}
-              >
-                {brandTitle}
-              </p>
-              <p className={`${fontSizeClass} font-extrabold leading-snug whitespace-pre-line break-words`}>
-                {fullScreenMode.enText}
-              </p>
-              <p className={`text-sm sm:text-base font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                {fullScreenMode.koSub}
-              </p>
-            </>
-          )}
+  const board = {name:formatVipNameboardText(guestName,honorific),subtitle,mode,theme,color,motion,speed};
+  return <div ref={root}>
+    {full ? (
+      <div role="dialog" aria-modal="true" aria-label="공항 픽업 전체화면 피켓"
+        className="fixed inset-0 z-[70] flex flex-col overflow-hidden select-none"
+        style={{ backgroundColor: mode==='led' ? '#080B10' : theme==='dark' ? '#0B1220' : '#FFFFFF',
+          padding:'max(8px, env(safe-area-inset-top)) max(0px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(0px, env(safe-area-inset-left))' }}>
+        <div className="min-h-0 flex-1"><VipPicketBoard {...board}/></div>
+        <button type="button" aria-label={controls?'피켓 설정 숨기기':'피켓 설정 표시'} aria-expanded={controls}
+          onClick={()=>setControls(v=>!v)} className="absolute inset-0 z-10 cursor-pointer bg-transparent"/>
+        <button type="button" aria-label="전체화면 피켓 닫기" onClick={closeFull}
+          className="absolute right-3 z-20 flex size-10 items-center justify-center rounded-full bg-slate-700/70 text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+          style={{top:'max(12px, env(safe-area-inset-top))'}}><X className="size-5"/></button>
+        <div className={`absolute inset-x-3 z-20 flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-slate-900/90 px-3 py-2 text-white transition-opacity focus-within:opacity-100 focus-within:pointer-events-auto ${controls?'opacity-100':'opacity-0 pointer-events-none'}`}
+          style={{bottom:'max(12px, env(safe-area-inset-bottom))'}}>
+          {mode==='led' && <>
+            <button type="button" aria-pressed={motion==='fixed'} onClick={()=>setMotion(v=>v==='fixed'?'scroll':'fixed')}
+              className="min-h-9 rounded-xl bg-white/10 px-3 text-xs font-bold">{motion==='fixed'?'흐르기':'고정 보기'}</button>
+            <button type="button" onClick={()=>setSpeed(v=>v==='slow'?'normal':v==='normal'?'fast':'slow')}
+              className="min-h-9 rounded-xl bg-white/10 px-3 text-xs font-bold">속도 · {SPEEDS.find(([s])=>s===speed)?.[1]}</button>
+          </>}
+          <span role="status" className="text-[11px] text-slate-300">{wake==='active'?'화면 꺼짐 방지 중':wake==='pending'?'화면 유지 확인 중':'화면 자동 꺼짐은 기기 설정을 확인해 주세요'}</span>
         </div>
-
-        <span
-          className={`fixed bottom-8 text-[11px] font-semibold tracking-wide ${
-            isDark ? 'text-white/40' : 'text-slate-400'
-          }`}
-        >
-          화면을 터치하면 돌아갑니다
-        </span>
       </div>
-    );
-  }
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-0 sm:p-4 driver-modal-backdrop select-none"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          haptics.lightTap();
-          onClose();
-        }
-      }}
-    >
-      <div
-        className="w-full max-w-md bg-[#F6F8FC] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[88dvh] driver-modal-card"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="px-5 pt-5 pb-3.5 bg-white border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl bg-[#EEF4FF] text-[#1E60F3] flex items-center justify-center">
-              <Sparkles className="w-4.5 h-4.5" />
+    ) : (
+      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-0 sm:p-4 driver-modal-backdrop"
+        onClick={e=>{if(e.target===e.currentTarget){haptics.lightTap();onClose();}}}>
+        <div role="dialog" aria-modal="true" aria-label="공항 픽업 피켓"
+          className="w-full max-w-md bg-[#F6F8FC] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[90dvh] driver-modal-card">
+          <header className="shrink-0 px-5 pt-5 pb-3.5 bg-white border-b border-slate-100 flex items-center justify-between">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="size-9 shrink-0 rounded-2xl bg-[#EEF4FF] text-[#1E60F3] flex items-center justify-center"><Sparkles className="size-4"/></div>
+              <div><h2 className="text-base font-extrabold text-slate-900 tracking-tight">공항 픽업 피켓</h2>
+                <p className="text-[11px] font-semibold text-slate-400">승객 이름을 멀리서도 알아보기 쉽게</p></div>
             </div>
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900 tracking-tight">VIP 피켓 · 영문 안내</h2>
-              <p className="text-[11px] font-semibold text-slate-400">공항 픽업 네임보드 & 외국인 승객 카드</p>
+            <button type="button" onClick={()=>{haptics.lightTap();onClose();}} aria-label="닫기"
+              className="size-9 shrink-0 rounded-full bg-[#EDF1F7] text-slate-500 flex items-center justify-center"><X className="size-4"/></button>
+          </header>
+          <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-white border border-slate-100">
+              {([['led','LED 피켓'],['classic','클래식 피켓']] as const).map(([value,label])=>
+                <button key={value} type="button" aria-pressed={mode===value} onClick={()=>{haptics.selection();setMode(value);}}
+                  className={`min-h-9 rounded-xl text-xs font-extrabold ${mode===value?'bg-[#1E60F3] text-white':'text-slate-600'}`}>{label}</button>)}
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              haptics.lightTap();
-              onClose();
-            }}
-            className="w-8 h-8 rounded-full bg-[#EDF1F7] hover:bg-slate-200/80 text-slate-500 flex items-center justify-center cursor-pointer"
-            aria-label="닫기"
-          >
-            <X className="w-4 h-4 stroke-[2.2]" />
-          </button>
-        </div>
-
-        {/* Segmented Tab */}
-        <div className="px-4 pt-3.5">
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-white border border-slate-100/90 shadow-[0_3px_12px_rgba(15,23,42,0.04)]">
-            <button
-              type="button"
-              onClick={() => {
-                haptics.selection();
-                setActiveTab('picket');
-              }}
-              className={`py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                activeTab === 'picket'
-                  ? 'bg-[#1E60F3] text-white shadow-[0_3px_10px_rgba(30,96,243,0.28)]'
-                  : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              공항 픽업 피켓
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                haptics.selection();
-                setActiveTab('phrases');
-              }}
-              className={`py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                activeTab === 'phrases'
-                  ? 'bg-[#1E60F3] text-white shadow-[0_3px_10px_rgba(30,96,243,0.28)]'
-                  : 'text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>영문 안내 카드</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
-          {activeTab === 'picket' ? (
-            <>
-              {/* Live Mini Preview */}
-              <div
-                onClick={() => {
-                  haptics.mediumTap();
-                  setFullScreenMode('picket');
-                }}
-                className={`rounded-3xl p-6 text-center cursor-pointer transition-all active:scale-[0.99] shadow-[0_8px_24px_rgba(15,23,42,0.12)] border ${
-                  theme === 'dark'
-                    ? 'bg-[#0B1220] text-white border-slate-800'
-                    : 'bg-white text-slate-900 border-slate-200/80'
-                }`}
-              >
-                {subtitle.trim() && (
-                  <p
-                    className={`text-[10px] font-bold tracking-[0.24em] uppercase mb-2 ${
-                      theme === 'dark' ? 'text-amber-300/90' : 'text-[#1E60F3]'
-                    }`}
-                  >
-                    {subtitle.trim()}
-                  </p>
-                )}
-                <p className="text-2xl sm:text-3xl font-black tracking-tight break-words">
-                  {displayBoardName}
-                </p>
-                <p className={`mt-3 text-[11px] font-semibold ${theme === 'dark' ? 'text-white/50' : 'text-slate-400'}`}>
-                  탭하면 전체화면 피켓으로 전환됩니다
-                </p>
-              </div>
-
-              {/* Controls Card */}
-              <div className="bg-white border border-slate-100/90 rounded-3xl p-4 shadow-[0_4px_16px_rgba(15,23,42,0.04)] space-y-3">
-                <div>
-                  <span className="block text-[11px] font-bold text-slate-500 mb-1.5">호칭 선택</span>
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {HONORIFICS.map((h) => (
-                      <button
-                        key={h || 'none'}
-                        type="button"
-                        onClick={() => {
-                          haptics.selection();
-                          setHonorific(h);
-                        }}
-                        className={`h-9 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                          honorific === h
-                            ? 'bg-[#EEF4FF] text-[#1E60F3] border border-blue-200'
-                            : 'bg-slate-50 text-slate-600 border border-transparent hover:bg-slate-100'
-                        }`}
-                      >
-                        {h || '없음'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1.5">승객명 / 단체명</label>
-                  <input
-                    type="text"
-                    value={guestName}
-                    onChange={(e) => setGuestName(e.target.value)}
-                    placeholder="예: John Smith 또는 Balenciaga"
-                    className="w-full h-11 px-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-sm font-bold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1E60F3] focus:bg-white transition-all"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1.5">상단 문구 (선택)</label>
-                  <input
-                    type="text"
-                    value={subtitle}
-                    onChange={(e) => setSubtitle(e.target.value)}
-                    placeholder="VIP LIMOUSINE KOREA"
-                    className="w-full h-10 px-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs font-semibold text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-[#1E60F3] focus:bg-white transition-all"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-[11px] font-bold text-slate-500">배경 테마</span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setTheme('dark')}
-                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                        theme === 'dark' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      <Moon className="w-3.5 h-3.5" />
-                      <span>블랙</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTheme('light')}
-                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
-                        theme === 'light'
-                          ? 'bg-[#1E60F3] text-white'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      <Sun className="w-3.5 h-3.5" />
-                      <span>화이트</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.mediumTap();
-                  setFullScreenMode('picket');
-                }}
-                className="w-full h-12 rounded-2xl bg-[#1E60F3] hover:bg-[#1650D6] text-white text-sm font-extrabold shadow-[0_6px_18px_rgba(30,96,243,0.30)] flex items-center justify-center gap-2 active:scale-98 transition-all cursor-pointer"
-              >
-                <Maximize2 className="w-4 h-4" />
-                <span>전체화면 피켓 띄우기</span>
+            <div className="relative h-36 w-full overflow-hidden rounded-2xl border border-slate-200/50 shadow-sm">
+              <VipPicketBoard {...board}/>
+              <button type="button" onClick={openFull} aria-label="피켓 미리보기 전체화면으로 열기" className="absolute inset-0 w-full cursor-pointer">
+                <span className="absolute bottom-2 right-2 rounded-md bg-slate-800/80 px-2 py-1 text-[10px] text-white">미리보기 <Maximize2 className="inline size-3"/></span>
               </button>
-            </>
-          ) : (
-            <div className="space-y-2.5">
-              <p className="text-[11px] font-semibold text-slate-500 px-1">
-                카드를 누르면 승객에게 바로 보여줄 수 있는 큰 글씨 전체화면으로 열립니다.
-              </p>
-              {VIP_GUEST_PHRASE_CARDS.map((card) => (
-                <button
-                  key={card.id}
-                  type="button"
-                  onClick={() => {
-                    haptics.mediumTap();
-                    setFullScreenMode(card);
-                  }}
-                  className="w-full text-left bg-white hover:bg-[#FBFDFF] border border-slate-100/90 hover:border-blue-200 rounded-2xl p-4 shadow-[0_3px_14px_rgba(15,23,42,0.05)] space-y-1.5 active:scale-[0.99] transition-all cursor-pointer"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-[#1E60F3] bg-[#EEF4FF] px-2 py-0.5 rounded-md">
-                      {card.koTitle}
-                    </span>
-                    <Maximize2 className="w-3.5 h-3.5 text-slate-400" />
-                  </div>
-                  <p className="text-sm font-extrabold text-slate-900 whitespace-pre-line leading-snug">
-                    {card.enText}
-                  </p>
-                  <p className="text-xs text-slate-500 font-medium">{card.koSub}</p>
-                </button>
-              ))}
             </div>
-          )}
+            <div className="space-y-3 rounded-2xl border border-slate-100 bg-white p-4">
+              <div><span className="block text-[11px] font-bold text-slate-500 mb-1.5">호칭 선택</span>
+                <div className="grid grid-cols-5 gap-1.5">{HONORIFICS.map(h=><button key={h||'none'} type="button" aria-pressed={honorific===h}
+                  className={controlClass(honorific===h)} onClick={()=>{haptics.selection();setHonorific(h);}}>{h||'없음'}</button>)}</div></div>
+              <label className="block text-[11px] font-bold text-slate-500">승객명 / 단체명
+                <input value={guestName} maxLength={120} onChange={e=>setGuestName(e.target.value)} placeholder="예: John Smith 또는 Balenciaga"
+                  className="mt-1.5 w-full h-11 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 focus:outline-none focus:border-[#1E60F3]"/>
+              </label>
+              <label className="block text-[11px] font-bold text-slate-500">상단 문구 (선택)
+                <input value={subtitle} maxLength={60} onChange={e=>setSubtitle(e.target.value)} placeholder={brandTitle}
+                  className="mt-1.5 w-full h-10 px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#1E60F3]"/>
+              </label>
+              {mode==='led' ? <>
+                <div><span className="block text-[11px] font-bold text-slate-500 mb-1.5">움직임</span>
+                  <div className="grid grid-cols-3 gap-1.5">{MOTIONS.map(([v,l])=><button key={v} type="button" aria-pressed={motion===v} className={controlClass(motion===v)} onClick={()=>setMotion(v)}>{l}</button>)}</div>
+                  <p className="mt-1.5 text-[10px] text-slate-500">자동: 짧은 이름은 고정, 긴 이름은 부드럽게 흐릅니다.</p></div>
+                {motion!=='fixed' && <div><span className="block text-[11px] font-bold text-slate-500 mb-1.5">스크롤 속도</span>
+                  <div className="grid grid-cols-3 gap-1.5">{SPEEDS.map(([v,l])=><button key={v} type="button" aria-pressed={speed===v} className={controlClass(speed===v)} onClick={()=>setSpeed(v)}>{l}</button>)}</div></div>}
+                <div><span className="block text-[11px] font-bold text-slate-500 mb-1.5">LED 글자색</span>
+                  <div className="grid grid-cols-3 gap-1.5">{COLORS.map(([v,l])=><button key={v} type="button" aria-pressed={color===v} className={controlClass(color===v)} onClick={()=>setColor(v)}>
+                    <span className="mr-1 inline-block size-3 rounded-full border border-slate-300 align-middle" style={{backgroundColor:PICKET_COLORS[v]}}/>{l}</button>)}</div></div>
+              </> : <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-500">배경 테마</span>
+                <div className="flex gap-1.5">{(['dark','light'] as const).map(v=><button key={v} type="button" aria-pressed={theme===v} className={controlClass(theme===v)} onClick={()=>setTheme(v)}>
+                  {v==='dark'?<Moon className="inline size-3.5"/>:<Sun className="inline size-3.5"/>} {v==='dark'?'블랙':'화이트'}</button>)}</div>
+              </div>}
+            </div>
+            <p className="px-1 text-[11px] text-slate-500">정차 중 사용하세요. 가로로 돌리면 더 넓게 표시됩니다.</p>
+          </div>
+          <footer className="shrink-0 border-t border-slate-100 bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+            <button ref={cta} type="button" onClick={openFull} className="w-full h-12 rounded-2xl bg-[#1E60F3] text-white text-sm font-extrabold flex items-center justify-center gap-2 active:scale-98 transition-transform">
+              <Maximize2 className="size-4"/>{mode==='led'?'LED 전체화면 피켓 띄우기':'전체화면 피켓 띄우기'}</button>
+          </footer>
         </div>
       </div>
-    </div>
-  );
-};
+    )}
+  </div>;
+}
