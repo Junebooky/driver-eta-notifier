@@ -50,13 +50,15 @@ interface ExpenseModalProps {
   onClose: () => void;
   driverProfile?: DriverProfile;
   bookingId?: string;
+  initialDate?: string;
 }
 
 const ExpenseModalContent: React.FC<{
   onClose: () => void;
   driverProfile?: DriverProfile;
   bookingId?: string;
-}> = ({ onClose, driverProfile, bookingId }) => {
+  initialDate?: string;
+}> = ({ onClose, driverProfile, bookingId, initialDate }) => {
   const scrollContainerRef = useRef<HTMLElement>(null);
   const quickFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -86,7 +88,8 @@ const ExpenseModalContent: React.FC<{
             return (['amount', 'merchant', 'category', 'date', 'time', 'memo', 'receiptStoragePath'] as const).some(key => (item[key] ?? '') !== (remote[key] ?? ''));
           });
           const pendingIds = new Set(unsent.map(item => item.id));
-          const merged = [...unsent, ...rows.filter(row => !pendingIds.has(row.id))];
+          const otherBookings = bookingId ? previous.filter(item => item.submittedToHqAt && item.bookingId !== bookingId && !rows.some(row => row.id === item.id)) : [];
+          const merged = [...otherBookings, ...unsent, ...rows.filter(row => !pendingIds.has(row.id))];
           saveExpenses(merged, false, driverProfile?.driverId || 'unlinked'); return merged;
         });
       } catch (error) { if (active) setServerLoadError(error instanceof Error ? error.message : '서버 경비 조회에 실패했습니다.'); }
@@ -97,8 +100,7 @@ const ExpenseModalContent: React.FC<{
     return () => { active = false; clearInterval(timer); window.removeEventListener('online', resume); window.removeEventListener('focus', resume); };
   }, [bookingId, driverProfile?.driverId, isDemoMode]);
 
-  // Date navigation: default to 2026-10-24 matching reference screenshot
-  const [selectedDate, setSelectedDate] = useState<string>(getKstTodayDateStr);
+  const [selectedDate, setSelectedDate] = useState<string>(() => initialDate || getKstTodayDateStr());
   const [viewScope, setViewScope] = useState<'selected_date' | 'all'>(() =>
     initialIsDemo ? 'all' : 'selected_date'
   );
@@ -156,10 +158,11 @@ const ExpenseModalContent: React.FC<{
   };
 
   // Filtered and sorted items
+  const scopedItems = bookingId ? expenseList.filter(item => item.bookingId === bookingId) : expenseList;
   const displayedItems = sortExpenses(
     viewScope === 'selected_date'
-      ? filterExpensesByDate(expenseList, selectedDate)
-      : expenseList,
+      ? filterExpensesByDate(scopedItems, selectedDate)
+      : scopedItems,
     sortOption
   );
 
@@ -861,7 +864,7 @@ const ExpenseModalContent: React.FC<{
           <div className="relative z-10 driver-modal-card">
             <DriverCalendarCard
               value={selectedDate || todayDateStr}
-              highlightedDates={new Set(expenseList.map((item) => item.date))}
+              highlightedDates={new Set(scopedItems.map((item) => item.date))}
               onChange={(nextIso) => {
                 setViewScope('selected_date');
                 setSelectedDate(nextIso);
@@ -987,6 +990,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   onClose,
   driverProfile,
   bookingId,
+  initialDate,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -1005,6 +1009,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       onClose={onClose}
       driverProfile={driverProfile}
       bookingId={bookingId}
+      initialDate={initialDate}
     />
   );
 };

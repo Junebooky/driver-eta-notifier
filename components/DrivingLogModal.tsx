@@ -1,4 +1,6 @@
 'use client';
+import { TripReview, type ReviewAction } from './driver/TripReview';
+import { ExpenseModal } from './ExpenseModal';
 import { stage, sendWrite, hasPendingDraft, settleDraft, forget } from '@/utils/driverOutbox';
 
 import React, { useState, useEffect, useRef } from 'react';
@@ -674,6 +676,21 @@ const DrivingLogModalContent: React.FC<{
   const [isSubmittingLog, setIsSubmittingLog] = useState(false);
 
   // Submit Driving Log to HQ Operations system
+  const [reviewStep, setReviewStep] = useState<'review' | 'expenses' | null>(null);
+  const openMileage = () => {
+    setTempStartKm(formatOdometer(logData.startKm));
+    setTempEndKm(formatOdometer(logData.endKm));
+    setMileageError(null);
+    setOcrFeedback(null);
+    setIsEditingMileage(true);
+  };
+  const handleReview = (action: ReviewAction) => {
+    setReviewStep(action === 'expenses' ? 'expenses' : null);
+    if (action === 'submit') void handleSubmitLog();
+    if (action === 'clockIn' || action === 'clockOut') openTimePicker(action);
+    if (action === 'mileage') openMileage();
+  };
+
   const handleSubmitLog = async () => {
     if (logData.isDemoFixture) { alert('샘플 운행일지는 본사에 제출할 수 없습니다. 실제 운행 기록으로 전환해 주세요.'); return; }
     if (isSubmittingLog) return;
@@ -1240,11 +1257,7 @@ const DrivingLogModalContent: React.FC<{
             <button
               type="button"
               onClick={() => {
-                setTempStartKm(formatOdometer(logData.startKm));
-                setTempEndKm(formatOdometer(logData.endKm));
-                setMileageError(null);
-                setOcrFeedback(null);
-                setIsEditingMileage(true);
+                openMileage();
               }}
               className="w-full bg-white hover:bg-[#FBFDFF] border border-slate-100/90 hover:border-blue-200 shadow-[0_3px_14px_rgba(15,23,42,0.05)] rounded-2xl px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-all group"
               title="탭하여 출발·복귀 계기판 입력"
@@ -1564,7 +1577,7 @@ const DrivingLogModalContent: React.FC<{
             </button>
             <button
               type="button"
-              onClick={handleSubmitLog}
+              onClick={() => logData.isDemoFixture ? void handleSubmitLog() : setReviewStep('review')}
               disabled={isSubmittingLog}
               className="flex-1 h-12 sm:h-13 bg-[#1E60F3] text-white text-sm font-extrabold rounded-2xl shadow-[0_6px_18px_rgba(30,96,243,0.30)] hover:bg-[#1650D6] active:scale-98 transition-all cursor-pointer disabled:opacity-60"
             >
@@ -1577,6 +1590,13 @@ const DrivingLogModalContent: React.FC<{
           </div>
         </div>
       </div>
+
+      {reviewStep === 'review' && (
+        <TripReview key={JSON.stringify([driverProfile.driverId, logData.rawDate, logData.bookingId || bookingId])}
+          log={logData} driverId={driverProfile.driverId} bookingId={logData.bookingId || bookingId} onAction={handleReview} />
+      )}
+      <ExpenseModal isOpen={reviewStep === 'expenses'} onClose={() => setReviewStep('review')}
+        driverProfile={driverProfile} bookingId={logData.bookingId || bookingId} initialDate={logData.rawDate} />
 
       {/* 일정 추가 / 수정 Bottom Sheet Popup */}
       <AddScheduleModal
