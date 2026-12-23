@@ -31,6 +31,8 @@ async function handle(req:Request){
   const hq=s.role==='hq_admin';
   const actor=hq?s.userId:s.driverId;
   if(!actor||!UUID.test(actor))return fail('계정을 확인해 주세요.',403);
+  const replies=(p_action:string,p_data:Record<string,unknown>={})=>
+    supabaseAdmin.rpc('discussion_replies',{p_org:s.org,p_actor:actor,p_action,p_data});
   const url=new URL(req.url);
   const query=url.searchParams;
   let action='list';
@@ -40,6 +42,24 @@ async function handle(req:Request){
       const id=query.get('id');
       if(id){
         if(!UUID.test(id))return fail('글 번호를 확인해 주세요.');
+        if(query.has('avatar')){
+          const version=query.get('avatar');
+          if(!version||!UUID.test(version))return fail('사진 번호를 확인해 주세요.');
+          const missing=()=>fail('사진이 없습니다.',404);
+          const {data:asset}=await replies('avatar',{id,version});
+          const prefix=s.org+'/drivers/profiles/'+asset?.driver+'/';
+          const path=asset?.path;
+          if(!UUID.test(asset?.driver)||typeof path!=='string'||!path.startsWith(prefix)||
+            !/^[a-zA-Z0-9_-]+[.][a-zA-Z0-9]+$/.test(path.slice(prefix.length)))return missing();
+          try{
+            const {data:file}=await supabaseAdmin.storage.from('cockpit-assets').download(path);
+            if(!file)return missing();
+            const thumb=await sharp(Buffer.from(await file.arrayBuffer()),{limitInputPixels:40000000})
+              .rotate().resize(96,96,{fit:'cover',position:'top'}).webp({quality:80}).toBuffer();
+            return new Response(new Uint8Array(thumb),{headers:{
+              'Content-Type':'image/webp','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'}});
+          }catch{return missing();}
+        }
         if(query.has('photo')){
           const r=await supabaseAdmin.from('discussions').select('photo').eq('org',s.org).eq('id',id).maybeSingle();
           if(!r.data?.photo)return fail('사진이 없습니다.',404);
@@ -58,6 +78,13 @@ async function handle(req:Request){
       const input=JSON.parse(new TextDecoder().decode(await boundedBody(req,2400000)));
       if(input.actor!==actor)return fail('로그인 계정이 변경되었습니다. 새로고침해 주세요.',403);
       action=clean(input.action,16);
+      if(action==='seen'){
+        const {id,ids}=input;
+        if(typeof id!=='string'||!UUID.test(id)||!Array.isArray(ids)||!ids.length||ids.length>300||
+          !ids.every(v=>typeof v==='string'&&UUID.test(v)))return fail('댓글을 확인해 주세요.');
+        const result=await replies('seen',{id,ids});
+        return result.error?fail('읽음 상태를 저장하지 못했습니다.',503):privateJson({ok:true,actor,unread:result.data});
+      }
       if(action==='polish'){
         const text=clean(input.body,1500);
         if(input.consent!==true||!text)return fail('전송할 본문을 확인해 주세요.');
@@ -84,12 +111,12 @@ async function handle(req:Request){
           const point=p as Partial<Point>;
           return located(point)?{name,lat:+point.lat.toFixed(3),lng:+point.lng.toFixed(3)}:{name};
         });
-        const r=await supabaseAdmin.rpc('discussion_today',{p_org:s.org,p_actor:actor,p_data:{
+        const [r,counts]=await Promise.all([supabaseAdmin.rpc('discussion_today',{p_org:s.org,p_actor:actor,p_data:{
           places,category:clean(input.category,15),q:clean(input.q,60),filter:input.filter==='home'?'home':'today',
           offset:Math.min(100000,Math.max(0,parseInt(input.offset,10)||0)),
-        }});
+        }}),replies('counts')]);
         if(r.error||!Array.isArray(r.data))return fail('오늘 일정 정보를 조회하지 못했습니다.',503);
-        return privateJson({ok:true,actor,hq,data:r.data});
+        return privateJson({ok:true,actor,hq,data:r.data,unread:counts.data});
       }
       if(!['create','edit','delete','reply','removeReply','help','save','flag','valid','end','pin','resolve'].includes(action))return fail('요청을 확인해 주세요.');
       if(!hq && ['pin','resolve'].includes(action))return fail('관리자만 가능합니다.',403);
@@ -121,12 +148,14 @@ async function handle(req:Request){
       data.enabled=input.enabled===true;
     }
   }catch{return fail('입력 길이나 사진 형식을 확인해 주세요.');}
-  const result=await supabaseAdmin.rpc('discussion_board',{
+  const [result,counts]=await Promise.all([
+    action==='comments'?replies('comments',data):
+    data.filter==='inbox'?replies('inbox',data):supabaseAdmin.rpc('discussion_board',{
     p_org:s.org,p_actor:actor,p_name:hq?s.displayName||'본사 관리자':s.driverName||'기사',p_hq:hq,p_action:action,p_data:data,
-  });
+  }),action==='list'?replies('counts'):null]);
   if(result.error?.code==='42501')return fail('권한이 없습니다.',403);
   if(result.error||!result.data)return fail('토론 서버에 연결하지 못했습니다.',503);
   if(result.data.error)return fail(result.data.error,409);
-  return privateJson({ok:true,actor,hq,data:result.data});
+  return privateJson({ok:true,actor,hq,data:result.data,unread:counts?.data});
 }
 export {handle as GET,handle as POST};

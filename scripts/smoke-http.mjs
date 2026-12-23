@@ -12,6 +12,7 @@ const revoked=new Set(),sessions=new Map(),refreshes=new Map(),attempts=new Map(
 const vehicleId='a0000000-0000-4000-8000-000000000009';
 let personalRoute;
 let failExpenseQuery=false;
+const portraitVersion=randomUUID();
 let boardPost,boardReplies=[];
 let storedReceipt,expenseRow,subscription,driverTrip, draftRow, draftWrites=0;
 const fixtureDriver={id:driverId,driver_name:'격리 테스트 기사',vehicle_no:'테스트호차',car_number:'테스트번호',driver_meta:{status:'active'}};
@@ -91,12 +92,28 @@ const provider=createServer(async(req,res)=>{
   assert.ok(body.p_data.places.every(p=>Object.keys(p).every(k=>['name','lat','lng'].includes(k))));
   return json(200,boardPost?[{...boardPost,mine:true}]:[]);
  }
+ if(url.pathname.endsWith('/cockpit-assets/vip_limousine_korea/drivers/profiles/'+driverId+'/profile.png')){
+  res.writeHead(200,{'Content-Type':'image/png'});
+  return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'));
+ }
+ if(url.pathname==='/rest/v1/rpc/discussion_replies'){
+  const {p_org,p_actor,p_action,p_data:d}=body;
+  assert.equal(p_org,'vip_limousine_korea');
+  if(p_action==='avatar')return json(200,d.version===portraitVersion&&boardReplies.some(r=>r.id===d.id)?
+    {driver:driverId,path:p_org+'/drivers/profiles/'+driverId+'/profile.png'}:null);
+  if(p_action==='comments')return json(200,boardReplies.map(r=>({...r,portrait:r.id,version:portraitVersion})));
+  if(p_action==='inbox')return json(200,boardPost?[{...boardPost,mine:true}]:[]);
+  if(p_action==='seen'&&p_actor===driverId&&d.id===boardPost.id){
+   for(const r of boardReplies)if(d.ids.includes(r.id))r.unread=false;
+  }
+  const count=boardReplies.filter(r=>r.unread).length;
+  return json(200,count&&p_actor===driverId?{[boardPost.id]:count}:{});
+ }
  if(url.pathname==='/rest/v1/rpc/discussion_board'){
   const {p_org,p_actor,p_name,p_action,p_data:d,p_hq}=body;
   assert.equal(p_org,'vip_limousine_korea');
   if(!p_hq)assert.equal(p_actor,driverId);
   if(p_action==='list')return json(200,boardPost?[{...boardPost,mine:p_actor===driverId}]:[]);
-  if(p_action==='comments')return json(200,boardReplies);
   if(p_action==='create'){
    assert.equal(d.passenger,undefined);assert.equal(d.author_name,undefined);
    boardPost={...d,id:randomUUID(),author_name:p_name,created_at:new Date().toISOString(),
@@ -108,7 +125,7 @@ const provider=createServer(async(req,res)=>{
   }
   if(p_action==='help'){boardPost.liked=d.enabled;boardPost.helpful=Number(d.enabled);}
   if(p_action==='save')boardPost.saved=d.enabled;
-  if(p_action==='delete')boardPost=undefined;
+  if(p_action==='delete'){boardPost=undefined;boardReplies=[];}
   return json(200,{ok:true});
  }
  if(url.pathname==='/rest/v1/driver_routes'){
@@ -340,6 +357,20 @@ try{
  assert.equal((await writeBoard({action:'pin',id:boardPost.id})).status,403);
  const boardHq=await fetch(base+discussionPath,{headers:{cookie}});
  assert.equal((await boardHq.json()).data[0].body,'지하 2층');
+ const incoming={id:randomUUID(),body:'확인',unread:true};
+ boardReplies.push(incoming);
+ const boardGet=query=>fetch(base+discussionPath+'?'+query,{headers:{cookie:driverCookie}});
+ assert.equal((await (await boardGet('filter=inbox')).json()).unread[boardPost.id],1);
+ const [replyRow]=(await (await boardGet('id='+boardPost.id)).json()).data;
+ assert.equal(replyRow.path,undefined);
+ const thumb=await boardGet('id='+replyRow.portrait+'&avatar='+replyRow.version);
+ assert.equal(thumb.status,200);
+ assert.equal(thumb.headers.get('content-type'),'image/webp');
+ assert.match(thumb.headers.get('cache-control'),/no-store/);
+ assert.equal((await boardGet('id='+randomUUID()+'&avatar='+replyRow.version)).status,404);
+ const read={action:'seen',id:boardPost.id,ids:[incoming.id]};
+ assert.equal((await writeBoard({...read,ids:['invalid']})).status,400);
+ assert.deepEqual((await (await writeBoard(read)).json()).unread,{});
  await writeBoard({action:'delete',id:boardPost.id});
  console.log('PASS discussion role, tenant, origin, author, privacy and HQ readback');
  const phase={driverId,scheduleId:saved.id,version:saved.version,status:'arrived_pickup',from:'ready',queuedAt:Date.now()-120000,superseded:true};

@@ -2,7 +2,7 @@
 
 import {useEffect,useRef,useState} from 'react';
 import {Bookmark,ChevronLeft,ChevronRight,MapPin,MessageCircle,MoreHorizontal,PenLine,RefreshCw,Search,ThumbsUp} from 'lucide-react';
-import {categories,closed,relevant,type Place,type Post,type Reply} from '@/utils/discussion';
+import {replyCount,categories,closed,relevant,type Place,type Post,type Reply} from '@/utils/discussion';
 import {Composer} from './Composer';
 import {PlaceMap} from './PlaceMap';
 
@@ -18,6 +18,15 @@ const problem=(e:unknown)=>e instanceof Error&&/[가-힣]/.test(e.message)?e.mes
 const chip='shrink-0 rounded-full px-3 py-2 text-[13px] font-semibold ';
 const selected='bg-[#EDF3FF] text-[#1E60F3]';
 const plain='bg-slate-50 text-slate-600';
+
+function ReplyAvatar({r}:{r:Reply}){
+  const [failed,setFailed]=useState(false);
+  return <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
+    {!failed&&r.portrait&&r.version?
+      <img alt="" loading="lazy" className="size-full object-cover" src={api+'?id='+r.portrait+'&avatar='+r.version} onError={()=>setFailed(true)}/>:
+      r.official?'본사':r.author_name.trim().slice(0,1)||'기사'}
+  </span>;
+}
 
 export function Board({places=[],driver,promote,initialFilter=''}:{
   places?:Place[];driver?:string;promote?:(p:Post)=>void;initialFilter?:string
@@ -36,13 +45,16 @@ export function Board({places=[],driver,promote,initialFilter=''}:{
   const [menu,setMenu]=useState('');
   const [thread,setThread]=useState('');
   const [replies,setReplies]=useState<Reply[]>([]);
+  const [counts,setCounts]=useState<Record<string,number>>({});
+  const sequence=useRef(0);
+  const total=replyCount(counts);
   const [reply,setReply]=useState('');
   const [focus,setFocus]=useState('');
   const root=useRef<HTMLDivElement>(null);
   const lock=useRef(false);
   const hq=!!promote;
   const itinerary=filter==='today'?JSON.stringify(places):'';
-  const filters=[['','전체 글'],...(hq?[['flags','신고함']]:[['today','오늘 일정']]),['map','지도'],['notice','공지'],['saved','저장'],['mine','내 글'],['archive','종료']];
+  const filters=[['','전체 글'],['inbox','받은 댓글'+(total?' '+total:'')],...(hq?[['flags','신고함']]:[['today','오늘 일정']]),['map','지도'],['notice','공지'],['saved','저장'],['mine','내 글'],['archive','종료']];
   const refresh=()=>setRevision(r=>r+1);
   useEffect(()=>{
     if(editor!==undefined)return;
@@ -55,11 +67,13 @@ export function Board({places=[],driver,promote,initialFilter=''}:{
     let live=true;
     const timer=setTimeout(async()=>{
       try{
+        const order=++sequence.current;
         const params=new URLSearchParams({filter,category,q:query.trim(),offset:String(offset)});
         const r=itinerary?await request('',{action:'today',actor:driver,places:JSON.parse(itinerary),category,q:query.trim(),offset})
           :await request('?'+params);
         if(!live)return;
         if(r.hq!==hq||(!hq&&r.actor!==driver))throw Error('로그인 계정을 확인해 주세요.');
+        if(r.unread&&order===sequence.current)setCounts(r.unread);
         setActor(r.actor);setRows(r.data);
         if(driver&&!filter&&!query&&!category&&!offset){
           try{localStorage.setItem('discussion-seen:'+driver,String(Date.now()));}catch{}
@@ -76,6 +90,32 @@ export function Board({places=[],driver,promote,initialFilter=''}:{
       .catch(e=>{if(live)setMessage(problem(e));});
     return ()=>{live=false;};
   },[thread,revision,actor]);
+  useEffect(()=>{
+    if(!thread||!actor||editor!==undefined)return;
+    let live=true;
+    const visible=new Set<string>();
+    let timer:number;
+    const observer=new IntersectionObserver(entries=>{
+      for(const e of entries){
+        const id=(e.target as HTMLElement).dataset.unread!;
+        if(e.isIntersecting&&e.intersectionRatio>=0.25)visible.add(id);
+        else visible.delete(id);
+      }
+      clearTimeout(timer);
+      timer=window.setTimeout(async()=>{
+        if(!live||document.hidden||!visible.size)return;
+        const ids=Array.from(visible).slice(0,300);
+        visible.clear();
+        const order=++sequence.current;
+        try{
+          const r=await request('',{action:'seen',actor,id:thread,ids});
+          if(live&&r.actor===actor&&order===sequence.current)setCounts(r.unread);
+        }catch(e){if(live)setMessage(problem(e));}
+      },350);
+    },{threshold:0.25});
+    root.current?.querySelectorAll('[data-unread]').forEach(el=>observer.observe(el));
+    return ()=>{live=false;observer.disconnect();clearTimeout(timer);};
+  },[thread,actor,replies,editor]);
   function reset(page=0){
     setMenu('');setThread('');setReplies([]);setReply('');setFocus('');setOffset(page);
     setMessage('');
@@ -149,14 +189,16 @@ export function Board({places=[],driver,promote,initialFilter=''}:{
         {p.expires&&!ended&&<button aria-pressed={p.confirmed} onClick={()=>send('valid',!p.confirmed)} className={chip+(p.confirmed?selected:plain)}>아직 유효해요 {p.verified}</button>}
         <div className="flex items-center gap-4 border-t border-slate-100 pt-1 text-[13px] font-medium text-slate-500 [&>button]:flex [&>button]:min-h-10 [&>button]:items-center [&>button]:gap-1.5">
           <button aria-pressed={p.liked} className={p.liked?'text-[#1E60F3]':''} onClick={()=>send('help',!p.liked)}><ThumbsUp size={16}/>도움돼요 {p.helpful}</button>
-          <button aria-expanded={thread===p.id} onClick={()=>{setReply('');setReplies([]);setThread(thread===p.id?'':p.id);}}><MessageCircle size={16}/>댓글 {p.replies}</button>
+          <button aria-expanded={thread===p.id} onClick={()=>{setReply('');setReplies([]);setThread(thread===p.id?'':p.id);}}><MessageCircle size={16}/>댓글 {p.replies}{!!counts[p.id]&&<span className="text-[#1E60F3]">새 댓글 {counts[p.id]}</span>}</button>
           <button className={'ml-auto '+(p.saved?'text-[#1E60F3]':'')} aria-pressed={p.saved} onClick={()=>send('save',!p.saved)}><Bookmark size={16} fill={p.saved?'currentColor':'none'}/>저장</button>
         </div>
         {thread===p.id&&<div className="space-y-3">
-          {replies.map(r=><div className="rounded-xl bg-slate-50 p-3" key={r.id}>
-            <div className="flex gap-2 text-xs text-slate-500"><strong>{r.author_name} {r.official?'본사':r.author_name.endsWith('기사')?'':'기사'}</strong>{stamp(r.created_at)}
+          {replies.map(r=><div data-unread={r.unread?r.id:undefined} className="flex gap-2.5 rounded-xl bg-slate-50 p-3" key={r.id}>
+            <ReplyAvatar key={r.version||'fallback'} r={r}/>
+            <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500"><strong className="text-slate-700">{r.author_name} {r.official?'본사':r.author_name.endsWith('기사')?'':'기사'}</strong>{stamp(r.created_at)}{r.unread&&<span className="text-[#1E60F3]">새 댓글</span>}
               {(r.mine||hq)&&<button className="ml-auto" onClick={()=>confirm('댓글을 삭제할까요?')&&void act({action:'removeReply',id:p.id,reply:r.id})}>삭제</button>}</div>
-            <p className="mt-1 whitespace-pre-wrap break-words text-sm">{r.body}</p>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm">{r.body}</p></div>
           </div>)}
           <form className="flex gap-2" onSubmit={e=>{e.preventDefault();if(reply.trim())void act({action:'reply',id:p.id,body:reply});}}>
             <input value={reply} maxLength={500} onChange={e=>setReply(e.target.value)} placeholder="댓글 입력" className="min-w-0 flex-1 rounded-xl bg-slate-50 px-3 py-3 text-sm"/>
