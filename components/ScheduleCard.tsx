@@ -4,7 +4,7 @@ import { stage, sendWrite } from '@/utils/driverOutbox';
 import { transitions, type Phase } from '@/utils/driverOperations';
 import React from 'react';
 import { ScheduleItem } from '@/data/ferrariSchedules';
-import { Navigation, Clock, User, Plane, FileText, ChevronRight, Pencil, Check, AlertTriangle, Phone } from 'lucide-react';
+import { Navigation, Clock, User, Plane, FileText, ChevronRight, Pencil, Copy, Check, AlertTriangle, Phone } from 'lucide-react';
 import { haptics } from '@/utils/haptics';
 import { sanitizePlaceName } from '@/utils/formatters';
 import { RouteForecastChip } from '@/components/driver/RouteForecastChip';
@@ -25,6 +25,7 @@ interface ScheduleCardProps {
   onSelectForCockpit?: (item: ScheduleItem) => void;
   onOpenFlight?: (flightId: string, type: 'arrival' | 'departure') => void;
   onOpenLog?: (item:ScheduleItem)=>void;
+  onCopy?: () => void;
   onEdit?: (item: ScheduleItem) => void;
   onAcknowledge?: (item: ScheduleItem) => void;
 }
@@ -37,7 +38,7 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
   onPredictLeg,
   onSelectForCockpit,
   onOpenFlight,
-  onOpenLog, onEdit,
+  onOpenLog, onEdit, onCopy,
   onAcknowledge,
 }) => {
   const currentOpStatus=item.operation_status || 'ready';
@@ -169,6 +170,12 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
           {item.place_verified === false && <span className="inline-flex items-center gap-1 rounded-[9px] bg-[#FCF4E9] px-2 py-1 text-[#9A6B30]"><AlertTriangle className="h-3 w-3" />관리자 위치 확인 필요</span>}
         </div>
         {onOpenLog && !isCancelled && <button type="button" onClick={()=>onOpenLog(item)} className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">운행일지</button>}
+        {onCopy && !isCancelled && (
+          <button type="button" onClick={onCopy} aria-label="일정 복사"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">
+            <Copy size={14} /> 복사
+          </button>
+        )}
         {onEdit && !isCancelled && (
           <button type="button" onClick={() => { haptics.lightTap(); onEdit(item); }}
             className="inline-flex items-center gap-1.5 rounded-[11px] bg-[#F2F5F9] px-2.5 py-2 text-[11px] font-semibold text-[#59708F]"

@@ -1,5 +1,6 @@
 'use client';
 
+import { repeatDates, shiftDay } from '@/utils/scheduleRepeat';
 import React, { useState, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ScheduleItem } from '@/data/ferrariSchedules';
@@ -21,7 +22,7 @@ interface ScheduleFormModalProps {
   driverId?:string;
   isOpen: boolean;
   onClose: () => void;
-  onSave: (newSchedule: ScheduleItem) => void | Promise<void>;
+  onSave: (newSchedule: ScheduleItem, repeats?: ScheduleItem[]) => void | Promise<void>;
   existing?: ScheduleItem | null;
   initialPlate?: string;
   initialDate?: string; // e.g., '2026-09-28', '20260928', '9.28'
@@ -122,6 +123,8 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   const formId = useId();
   const dateFieldRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);
+  const [step,setStep] = useState(0);
+  const [count,setCount] = useState(2);
   const [isSaving, setIsSaving] = useState(false);
   const errorRef=useRef<HTMLParagraphElement>(null);
   const [saveError, setSaveError] = useState('');
@@ -226,6 +229,8 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       const date=existing?.date || normalizeToIsoDate(initialDate);
+      setStep(0);
+      setCount(2);
       setPickupDate(date);
       setEndDate(existing?.end_date && existing.end_date!==date ? existing.end_date : '');
       setEndTime(existing?.end_time?.slice(0,5) || '');
@@ -255,7 +260,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
             catch{/* Online selection still works without a cache. */}
           }
           setVehicles(list);
-          setVehicle(existing?.vehicle_id || list.find((v:{plate:string})=>
+          setVehicle(existing?.vehicle_id ? (list.some(v=>v.uuid===existing.vehicle_id) ? existing.vehicle_id : '') : list.find((v:{plate:string})=>
             v.plate.replace(/\s/g,'')===initialPlate?.replace(/\s/g,''))?.uuid || '');
           if(!list.length) setSaveError('등록 가능한 차량이 없습니다. 본사에 확인해 주세요.');
         }).catch(()=>{if(!controller.signal.aborted)setSaveError('차량 목록을 불러오지 못했습니다. 다시 열어 주세요.');});
@@ -270,6 +275,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
 
   if (!isOpen || !mounted) return null;
 
+  const dates = repeatDates(pickupDate, endDate, existing?.id ? 0 : step, count);
   // Form Submit Handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -342,7 +348,9 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
     setIsSaving(true);
     setSaveError('');
     try {
-      await onSave(newSchedule);
+      if (dates.some((d,i)=>i>0 && dates[i-1].end_date+endTime > d.date+pickupTime))
+        throw Error('반복 일정끼리 시간이 겹칩니다. 종료일과 시각을 확인해 주세요.');
+      await onSave(newSchedule, dates.slice(1).map(d=>({...newSchedule,...d,dateLabel:getIsoDateLabel(d.date)})));
       haptics.successPulse();
       onClose();
     } catch (error) {
@@ -405,6 +413,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
 
         {/* Modal Scrollable Form Body */}
         <form
+          inert={isSaving}
           onSubmit={handleSubmit}
           className="px-5 sm:px-6 pt-3 pb-5 space-y-4 overflow-y-auto max-h-[90dvh] flex-1 text-slate-800 overscroll-contain touch-pan-y"
           style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}
@@ -448,6 +457,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
                 <DriverCalendarCard
                   value={pickupDate}
                   onChange={(nextIso) => {
+                    if (endDate) setEndDate(shiftDay(endDate, (Date.parse(nextIso)-Date.parse(pickupDate))/86400000));
                     setPickupDate(nextIso);
                     if (formErrors.date) {
                       setFormErrors((prev) => ({ ...prev, date: false }));
@@ -640,6 +650,23 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
             />
           </div>
 
+          {!existing?.id && <fieldset disabled={isSaving} className="rounded-2xl bg-slate-50 p-3 text-sm text-slate-700">
+            <label className="flex items-center justify-between font-semibold">반복 등록
+              <select className="rounded-xl bg-white px-3 py-2" value={step} onChange={e=>setStep(Number(e.target.value))}>
+                <option value={0}>한 번만</option><option value={1}>매일</option><option value={7}>매주</option>
+              </select>
+            </label>
+            {step > 0 && <>
+              <label className="mt-2 flex items-center justify-between">첫날 포함
+                <select className="rounded-xl bg-white px-3 py-2" value={count} onChange={e=>setCount(Number(e.target.value))}>
+                  {Array.from({length:13},(_,i)=><option key={i} value={i+2}>{i+2}회</option>)}
+                </select>
+              </label>
+              <p className="mt-3 text-xs leading-5">{dates.map(d=>getIsoDateLabel(d.date)).join(' · ')}</p>
+              <p className="mt-2 text-xs leading-5 text-slate-500">날짜별로 따로 저장됩니다. 겹치는 일정은 전송 대기 목록에서 확인하세요.</p>
+            </>}
+          </fieldset>}
+
           {/* 6. Modal Actions Footer */}
           <div className="flex items-center gap-3 pt-2">
             <button
@@ -659,7 +686,7 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
               className="flex-[2] h-13 rounded-2xl bg-[#0055FF] hover:bg-[#0046D5] text-white font-extrabold text-sm sm:text-[15px] shadow-[0_6px_18px_rgba(0,85,255,0.28)] active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
             >
               <Check className="w-4.5 h-4.5 stroke-[2.5]" />
-              <span>{isSaving ? '저장 중…' : '스케줄 저장'}</span>
+              <span>{isSaving ? '저장 중…' : dates.length>1 ? dates.length+'건 저장' : '스케줄 저장'}</span>
             </button>
           </div>
         </form>

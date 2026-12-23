@@ -9,6 +9,8 @@ import { ScheduleItem, scheduleToPresets, sortSchedulesChronologically } from '@
 export { sortSchedulesChronologically };
 import { DepartureAlert, useDepartures } from './driver/DepartureAlert';
 import { ScheduleCard } from '@/components/ScheduleCard';
+import { canCopyTrip, copyTrip } from '@/utils/scheduleRepeat';
+import { getKstTodayDateStr } from '@/utils/dispatchConflictDetector';
 import { canEditDriverSchedule } from '@/utils/driverSchedule';
 import { ScheduleFormModal } from '@/components/ScheduleFormModal';
 import { Camera, Send, AlertCircle, Sparkles, RefreshCw, Bot, Copy, Check, X, Plus, CalendarPlus } from 'lucide-react';
@@ -176,25 +178,57 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     setIsScheduleFormModalOpen(true);
   };
 
-  const handleSaveNewSchedule = async (newSchedule: ScheduleItem) => {
+  const [summary, setSummary] = useState('');
+  const handleSaveNewSchedule = async (newSchedule: ScheduleItem, repeats: ScheduleItem[] = []) => {
     try {
       if (!profile.driverId) throw Error('기사 정보를 확인한 뒤 다시 시도해 주세요.');
       setScheduleSaveError('');
-      const item=stage({kind:'schedule',body:{
-        ...newSchedule,driver_id:profile.driverId,id:editingSchedule?.id || undefined,
-        version:editingSchedule?.version,
-      }});
-      const result=await sendWrite(item,true);
-      if(result.state==='blocked'){
-        forget(item);
-        throw Error(result.message || '일정을 저장하지 못했습니다.');
+      setSummary('');
+      const requests = [newSchedule, ...repeats];
+      const queued = [];
+      const issues: string[] = [];
+      const saved: ScheduleItem[] = [];
+      for (const row of requests) {
+        try {
+          queued.push(stage({kind:'schedule',body:{
+            ...row, driver_id:profile.driverId, id:editingSchedule?.id || undefined,
+            version:editingSchedule?.version,
+          }}));
+        } catch (error) {
+          if (!repeats.length) throw error;
+          issues.push(row.date+' 기기 저장 실패');
+        }
       }
+      // Leave the remaining durable writes to DriverSyncStatus after a network stall.
+      const started = Date.now();
+      let deferred = false;
+      for (const item of queued) {
+        if (item.kind !== 'schedule') continue;
+        if (deferred || Date.now() - started > 9000) {
+          issues.push(item.body.date+' 전송 상태 확인');
+          continue;
+        }
+        try {
+          const result = await sendWrite(item,true);
+          if (result.state === 'waiting') deferred = true;
+          if (result.state === 'blocked' && !repeats.length) {
+            forget(item);
+            throw Error(result.message || '일정을 저장하지 못했습니다.');
+          }
+          if (result.state === 'saved' && result.schedule) saved.push(result.schedule);
+          else issues.push(item.body.date + (result.state === 'blocked' ? ' 확인 필요' : ' 전송 상태 확인'));
+        } catch (error) {
+          if (!repeats.length) throw error;
+          issues.push(item.body.date+' 전송 상태 확인');
+        }
+      }
+      if (!queued.length) throw Error('기기 저장 공간을 확인해 주세요.');
       setPreviews(prev=>prev.filter(s=>s!==editingSchedule));
-      if(result.state!=='saved' || !result.schedule)return;
-      const saved=result.schedule;
+      if (repeats.length) setSummary(['반복 일정 '+requests.length+'건 중 '+saved.length+'건 저장', ...issues].join(' · '));
+      if (!saved.length) return;
       readSequence.current++;
-      setSelectedDateFilter(newSchedule.date);
-      setSchedules(prev=>sortSchedulesChronologically([saved,...prev.filter(s=>s.id!==saved.id)]));
+      setSelectedDateFilter(saved[0].date);
+      setSchedules(prev=>sortSchedulesChronologically([...saved,...prev.filter(s=>!saved.some(row=>row.id===s.id))]));
     } catch (err) {
       setScheduleSaveError(err instanceof Error ? err.message : '저장 결과를 확인하지 못했습니다.');
       throw err;
@@ -778,6 +812,10 @@ ${scheduleItemsFormatted}`;
 
   return (
     <div className="w-full min-h-[calc(100dvh-130px)] flex flex-col justify-between relative pb-6 select-none">
+      {summary && <div role="status" className="fixed inset-x-4 top-5 z-[80] mx-auto max-w-md rounded-2xl border border-slate-100 bg-white p-4 text-sm text-slate-700 shadow-lg">
+        {summary}
+        <button type="button" className="mt-2 block w-full rounded-xl bg-slate-50 p-3 font-semibold" onClick={()=>setSummary('')}>확인</button>
+      </div>}
       {syncWarning && <p role="alert" className="p-3 text-sm text-amber-700">{syncWarning}</p>}
       {previews.map((item,i)=><button type="button" key={i} onClick={()=>{setEditingSchedule(item);setIsScheduleFormModalOpen(true);}}
         className="mb-2 rounded-2xl bg-slate-50 p-4 text-left text-sm text-slate-700">
@@ -1125,6 +1163,10 @@ ${scheduleItemsFormatted}`;
                       }
                     }}
                     onOpenFlight={onOpenFlightModal}
+                    onCopy={canCopyTrip(item,profile.driverId) ? ()=>{
+                      setEditingSchedule(copyTrip(item,getKstTodayDateStr()));
+                      setIsScheduleFormModalOpen(true);
+                    }:undefined}
                     onEdit={canEditDriverSchedule(item,profile.driverId) ? (sch)=>{
                       setEditingSchedule(sch);
                       setIsScheduleFormModalOpen(true);
