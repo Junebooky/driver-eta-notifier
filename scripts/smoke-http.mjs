@@ -10,7 +10,8 @@ const driverId='a0000000-0000-4000-8000-000000000001';
 const deviceSecret=randomBytes(32).toString('base64url'),deviceHash=createHash('sha256').update(deviceSecret).digest('hex');let deviceRevoked=false;
 const revoked=new Set(),sessions=new Map(),refreshes=new Map(),attempts=new Map();
 const vehicleId='a0000000-0000-4000-8000-000000000009';
-let subscription,driverTrip, draftRow, draftWrites=0;
+let failExpenseQuery=false;
+let storedReceipt,expenseRow,subscription,driverTrip, draftRow, draftWrites=0;
 const fixtureDriver={id:driverId,driver_name:'격리 테스트 기사',vehicle_no:'테스트호차',car_number:'테스트번호',driver_meta:{status:'active'}};
 function issue(role,oldSession,ttl=3600){
  const representative=role==='representative',hq=role==='hq_admin'||representative;
@@ -30,6 +31,20 @@ function verify(token){try{
 }catch{return null;}}
 const provider=createServer(async(req,res)=>{
  const url=new URL(req.url,`http://127.0.0.1:${providerPort}`);let body={};
+ if(url.pathname.startsWith('/storage/v1/object/cockpit-assets/vip_limousine_korea/expenses/receipts/'+driverId+'/')){
+  if(req.method==='POST'){
+   const chunks=[];
+   for await(const chunk of req)chunks.push(chunk);
+   const bytes=Buffer.concat(chunks);
+   assert.ok(url.pathname.endsWith(createHash('sha256').update(bytes).digest('hex')+'.png'));
+   storedReceipt={path:url.pathname,bytes};
+   res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({Key:url.pathname}));return;
+  }
+  if(req.method==='GET' && storedReceipt?.path===url.pathname){
+   res.writeHead(200,{'content-type':'image/png'}).end(storedReceipt.bytes);return;
+  }
+  res.writeHead(404).end();return;
+ }
  try{let raw='';for await(const chunk of req)raw+=chunk;if(raw)body=JSON.parse(raw);}catch{res.writeHead(400).end();return;}
  const json=(status,data)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(data));};
  if(url.pathname==='/auth/v1/token'){
@@ -61,13 +76,26 @@ const provider=createServer(async(req,res)=>{
     url.searchParams.get('session_id')==='eq.'+subscription?.session_id)subscription=undefined;
   return json(200,subscription?[subscription]:[]);
  }
+ const matches=row=>row && [...url.searchParams].every(([key,value])=>
+   value.startsWith('eq.') ? String(row[key])===value.slice(3) : value!=='is.null' || row[key]==null);
  if(url.pathname==='/rest/v1/driving_logs'){
-  if(req.method==='GET')return json(200,draftRow?[draftRow]:[]);
-  if(req.method==='PATCH' && (url.searchParams.get('status')!=='eq.draft' ||
-    url.searchParams.get('updated_at')!=='eq.'+draftRow.updated_at))return json(406,{code:'PGRST116'});
-  draftRow=body;
+  if(req.method==='GET')return json(200,matches(draftRow)?[draftRow]:[]);
+  if(req.method==='PATCH'){
+   if(!matches(draftRow))return json(406,{code:'PGRST116'});
+   if(body.status==='draft')assert.equal(url.searchParams.get('updated_at'),'eq.'+draftRow.updated_at);
+   Object.assign(draftRow,body);
+  }else draftRow=body;
   draftWrites++;
   return json(201,draftRow);
+ }
+ if(url.pathname==='/rest/v1/expenses'){
+  if(failExpenseQuery)return json(500,{message:'expense query unavailable'});
+  if(req.method==='GET')return json(200,matches(expenseRow)?[expenseRow]:[]);
+  if(req.method==='POST'){expenseRow=body[0];return json(201,[expenseRow]);}
+  if(req.method==='PATCH' && matches(expenseRow)){
+   Object.assign(expenseRow,body);
+   return json(200,expenseRow);
+  }
  }
  if(url.pathname==='/rest/v1/drivers')return json(200,url.searchParams.get('id')===`eq.${driverId}`?[fixtureDriver]:[]);
  if(url.pathname==='/rest/v1/vehicles')return json(200,[{id:vehicleId,plate:'123가 4567',organization_id:'vip_limousine_korea',model:'테스트 차량'}]);
@@ -207,7 +235,8 @@ try{
  assert.equal(subscription.driver_id,driverId);
  assert.equal(subscription.subscription.driverId,undefined);
  console.log('PASS driver push ownership, public config, origin and endpoint policy');
- const trip={driver_id:driverId,vehicle_id:vehicleId,customer_name:'테스트',date:'2026-12-23',end_date:'2026-12-23',
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
+ const trip={driver_id:driverId,vehicle_id:vehicleId,customer_name:'테스트',date:today,end_date:today,
   pickup_time:'09:00',end_time:'19:00',origin_name:'출발',origin_lat:37,origin_lng:127,destination_name:'도착',destination_lat:38,destination_lng:127};
  const headers={origin:base,'idempotency-key':'isolated-registration'};
  assert.equal((await post('/api/driver/schedules',trip,driverCookie,{...headers,origin:'https://other.invalid'})).status,403);
@@ -240,7 +269,12 @@ try{
  assert.equal(driverTrip.operation_status,'boarded');
  assert.equal(driverTrip.operation_history.length,2);
  console.log('PASS queued operations: identity, version, original event time, ordering and replay');
- const draft={driverId,drivingDate:trip.date,notes:'메모',status:'draft',stops:[],queuedAt:Date.now()};
+ for(const [from,status] of [['boarded','in_transit'],['in_transit','completed']]){
+  const response=await changePhase({...phase,from,status,queuedAt:Date.now(),superseded:false},driverCookie,randomUUID());
+  assert.equal(response.status,200,await response.clone().text());
+  assert.equal(driverTrip.operation_status,status);
+ }
+ const draft={driverId,bookingId:saved.id,drivingDate:trip.date,notes:'메모',status:'draft',stops:[],queuedAt:Date.now()};
  const queuedHeaders={'x-driver-queue':'1','idempotency-key':randomUUID(),origin:base};
  const saveDraft=(body,session=driverCookie)=>post('/api/driving-logs',body,session,queuedHeaders);
  assert.equal((await saveDraft(draft,cookie)).status,403);
@@ -254,22 +288,73 @@ try{
  assert.equal((await saveDraft({...draft,queuedAt:Date.now()-60000})).status,409);
  assert.equal((await saveDraft({...draft,notes:'수정'})).status,200);
  assert.equal(draftRow.notes,'수정');
- draftRow.status='검토 대기';
+ const ok=async response=>{
+  const data=await response.json();
+  assert.equal(response.status,200,JSON.stringify(data));
+  assert.equal(data.ok,true);
+  return data;
+ };
+ const report={driverId,bookingId:saved.id,drivingDate:today,status:'검토 대기',
+  clockIn:'08:00',clockOut:'19:00',startKm:'10000',endKm:'10100',stops:[{place:'도착',time:'19:00'}]};
+ const {log}=await ok(await post('/api/driving-logs',report,driverCookie,{origin:base}));
+ assert.equal(log.bookingId,saved.id);
+ assert.equal(log.status,'검토 대기');
+ const beforeReplay=draftWrites;
  assert.equal((await saveDraft(draft)).status,409);
- assert.equal(draftWrites,2);
+ assert.equal(draftWrites,beforeReplay);
  const board=token=>fetch(base+'/api/hq/driver-today',{headers:{cookie:token}});
  assert.equal((await board(driverCookie)).status,403);
- const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
- Object.assign(driverTrip,{date:today,end_date:today,operation_status:'completed'});
- Object.assign(draftRow,{driving_date:today,booking_id:driverTrip.id});
+ const proof=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
+ const form=new FormData();
+ const expenseId=randomUUID();
+ form.set('file',new Blob([proof],{type:'image/png'}),'test.png');
+ form.set('expenseId',expenseId);
+ const uploaded=await ok(await fetch(base+'/api/expenses/receipt',{method:'POST',body:form,headers:{cookie:driverCookie,origin:base}}));
+ const expense={id:expenseId,driverId,bookingId:saved.id,date:today,time:'11:00',amount:5200,
+  category:'parking',merchant:'테스트 주차장',paymentMethod:'company_card',status:'submitted',
+  receiptStoragePath:uploaded.storagePath};
+ await ok(await post('/api/expenses',expense,driverCookie,{origin:base}));
+ const listExpenses=async session=>(await ok(await fetch(base+'/api/expenses?bookingId='+saved.id,{headers:{cookie:session}}))).expenses;
+ const [submitted]=await listExpenses(cookie);
+ assert.equal(submitted.bookingId,saved.id);
+ assert.equal(submitted.amount,5200);
+ const original=await fetch(base+'/api/expenses/receipt?expenseId='+expenseId,{headers:{cookie}});
+ assert.equal(original.status,200);
+ assert.deepEqual(Buffer.from(await original.arrayBuffer()),proof);
+ assert.equal(submitted.status,'검수 대기');
  const snapshot=await board(cookie);
  assert.equal(snapshot.status,200);
  const {rows}=await snapshot.json();
  assert.equal(rows.length,1);
  assert.equal(rows[0].direct,true);
+ assert.equal(rows[0].expenseStatus,'1건 · 검수 대기 1건');
+ assert.ok(!JSON.stringify(rows).includes(uploaded.storagePath));
  assert.equal(rows[0].report,'제출 완료');
  assert.equal(rows[0].operation,'운행 완료');
  assert.equal('notes' in rows[0],false);
+ failExpenseQuery=true;
+ const partial=(await ok(await board(cookie))).rows[0];
+ assert.equal(partial.expenseStatus,'조회 실패');
+ assert.equal(partial.operation,'운행 완료');
+ failExpenseQuery=false;
+ const approve=(path,id,session,expectedUpdatedAt)=>fetch(base+'/api/'+path,{method:'PUT',
+  headers:{'content-type':'application/json',cookie:session,origin:base},
+  body:JSON.stringify({id,status:'승인 완료',expectedUpdatedAt})});
+ assert.equal((await approve('expenses',submitted.id,cookie,'2020-01-01T00:00:00Z')).status,409);
+ for(const [path,record] of [['expenses',submitted],['driving-logs',log]]){
+  assert.equal((await approve(path,record.id,driverCookie,record.updatedAt)).status,403);
+  await ok(await approve(path,record.id,cookie,record.updatedAt));
+ }
+ assert.equal((await listExpenses(driverCookie))[0].status,'승인 완료');
+ assert.equal((await post('/api/driving-logs',report,driverCookie,{origin:base})).status,403);
+ assert.equal((await post('/api/expenses',expense,driverCookie,{origin:base})).status,403);
+ const reviewed=(await ok(await board(cookie))).rows[0];
+ assert.equal(reviewed.report,'승인 완료');
+ assert.equal(reviewed.expenseStatus,'1건 승인 완료');
+ assert.equal(reviewed.expensePending,false);
+ const readback=await ok(await fetch(base+'/api/driving-logs?bookingId='+saved.id,{headers:{cookie:driverCookie}}));
+ assert.equal(readback.logs[0].status,'승인 완료');
+ console.log('PASS completed trip → linked log and receipt → HQ approval → driver readback');
  console.log('PASS HQ today: registered driver, linked submission and role boundary');
  console.log('PASS queued drafts: owner, replay, stale edit, conditional update and submission protection');
  await assertRepresentativeRedirect(driverCookie);

@@ -36,3 +36,15 @@ for(const status of ['반려','보완 필요']){
 for(const status of ['검토 대기','검토 중','승인 완료']){
   assert.equal(driverToday([done],[{...log,status}],day,org)[0].notice,'');
 }
+
+const expense={...log,expense_date:day,status:'검수 대기'};
+const [pending]=driverToday([done],[{...log,status:'검토 중'}],day,org,at('12:00'),[
+  expense,{...expense,status:'승인 완료'},{...expense,booking_id:null},{...expense,driver_id:'other'},
+  {...expense,expense_date:'2026-12-21'},{...expense,status:'draft'},{...expense,booking_id:'other'},
+]);
+assert.equal(pending.report,'검토 중');
+assert.equal(pending.expenseStatus,'2건 · 검수 대기 1건');
+assert.equal(pending.expensePending,true);
+const [rejected]=driverToday([done],[log],day,org,at('12:00'),[{...expense,status:'반려'}]);
+assert.equal(rejected.notice,'경비 확인 필요');
+assert.equal(driverToday([done],[log],day,org,at('12:00'),null)[0].expenseStatus,'조회 실패');

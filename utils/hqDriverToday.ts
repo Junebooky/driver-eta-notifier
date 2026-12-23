@@ -27,7 +27,20 @@ function notice(t:ScheduleItem,state:string,report:string,now:number){
   return '';
 }
 
-export function driverToday(trips:ScheduleItem[], logs:Log[], day:string, org:string, now=Date.now()){
+type Expense = { driver_id:string; booking_id:string|null; expense_date:string; status:string; updated_at:string };
+
+export function driverToday(trips:ScheduleItem[], logs:Log[], day:string, org:string, now=Date.now(), expenses:Expense[]|null=[]){
+  const summaries = new Map<string,{count:number; approved:number; corrections:number; latest:number}>();
+  for(const expense of expenses || []){
+    if(!expense.booking_id || expense.expense_date!==day || expense.status==='draft')continue;
+    const key=expense.driver_id+'/'+expense.booking_id;
+    const summary=summaries.get(key) || {count:0,approved:0,corrections:0,latest:0};
+    summary.count++;
+    if(expense.status==='승인 완료')summary.approved++;
+    if(['금액 확인','보완 필요','반려'].includes(expense.status))summary.corrections++;
+    summary.latest=Math.max(summary.latest,Date.parse(expense.updated_at)||0);
+    summaries.set(key,summary);
+  }
   const unlinked=new Set(logs.filter(l=>l.driving_date===day && !l.booking_id && submitted.has(l.status)).map(l=>l.driver_id));
   const byBooking = new Map<string,Log>();
   for(const log of logs){
@@ -40,10 +53,15 @@ export function driverToday(trips:ScheduleItem[], logs:Log[], day:string, org:st
     if(t.org_id!==org || !t.driver_id || t.dispatch_status!=='published' || t.service_mode==='vehicle_only' ||
       t.status==='cancelled' || t.date>day || (t.end_date || t.date)<day)return [];
     const log=byBooking.get(t.driver_id+'/'+t.id);
+    const summary=summaries.get(t.driver_id+'/'+t.id);
+    const expenseStatus=expenses===null?'조회 실패':!summary?'연결 내역 없음':
+      summary.corrections ? summary.count+'건 · 확인 필요 '+summary.corrections+'건':
+      summary.approved===summary.count ? summary.count+'건 승인 완료':
+      summary.count+'건 · 검수 대기 '+(summary.count-summary.approved)+'건';
     const state=t.status==='completed'?'completed':t.operation_status || 'ready';
     const report=!log?(state==='completed' && unlinked.has(t.driver_id)?'연결 확인':'미제출')
-      :log.status==='draft'?'초안':submitted.has(log.status)?'제출 완료':log.status;
-    const latest=Math.max(...[t.updated_at,t.operation_updated_at,t.last_ack_at,log?.updated_at]
+      :log.status==='draft'?'초안':log.status==='검토 대기'?'제출 완료':log.status;
+    const latest=Math.max(summary?.latest || -Infinity,...[t.updated_at,t.operation_updated_at,t.last_ack_at,log?.updated_at]
       .map(s=>Date.parse(s || '')).filter(Number.isFinite));
     return [{
       id:t.id,driver:t.driver_id,name:t.driver_name || '이름 미등록',plate:t.vehicle_plate || t.vehicle_no,
@@ -51,7 +69,8 @@ export function driverToday(trips:ScheduleItem[], logs:Log[], day:string, org:st
       start:t.date===day?t.pickup_time.slice(0,5):'전일 시작',end:t.end_time?.slice(0,5),
       nextDay:!!t.end_date && t.end_date>day,
       state,operation:states[state] || '확인 필요',
-      report,notice:notice(t,state,report,now),
+      report,expenseStatus,expensePending:!!summary && summary.count>summary.approved,
+      notice:notice(t,state,report,now) || (summary?.corrections ? '경비 확인 필요' : ''),
       updated:Number.isFinite(latest)?latest:null,
     }];
   }).sort((a,b)=>a.name.localeCompare(b.name,'ko') || a.driver.localeCompare(b.driver) || a.start.localeCompare(b.start));

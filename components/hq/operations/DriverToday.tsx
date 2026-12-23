@@ -5,7 +5,7 @@ import { RefreshCw } from 'lucide-react';
 import type { DriverTodayRow } from '@/utils/hqDriverToday';
 
 const clock=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'});
-const filters=['전체','확인 필요','운행 중','운행 완료','완료 후 미제출'] as const;
+const filters=['전체','확인 필요','운행 중','운행 완료','완료 후 미제출','경비 미승인'] as const;
 type Snapshot={day:string;checked:number;rows:DriverTodayRow[]};
 
 export function useDriverToday(enabled:boolean){
@@ -58,6 +58,8 @@ export function DriverToday({feed}:{feed:TodayFeed}){
   const selected=rows.filter(row=>{
     if(filter==='확인 필요'){
       if(!row.notice)return false;
+    }else if(filter==='경비 미승인'){
+      if(!row.expensePending)return false;
     }else if(filter==='완료 후 미제출'){
       if(row.state!=='completed' || !['초안','미제출'].includes(row.report))return false;
     }else if(filter!=='전체' && row.operation!==filter)return false;
@@ -86,13 +88,18 @@ export function DriverToday({feed}:{feed:TodayFeed}){
           <div className="min-w-0"><strong>{row.name}</strong><p className="text-xs text-slate-500">{row.plate}</p></div>
           <div className="min-w-0"><p className="break-words">{row.customer}</p><p className="text-xs text-slate-500">{row.start}{row.end && ' – '+(row.nextDay?'익일 ':'')+row.end}{row.direct && ' · 직접 등록'}</p></div>
           <span className={row.state==='in_transit'?'font-semibold text-[#1E60F3]':''}>{row.operation}</span>
-          <span className="text-xs">일지 · {row.report}</span>
+          <div className="space-y-1 text-xs">
+            <p>일지 · {row.report}</p>
+            <p className="text-slate-500">경비 · {row.expenseStatus}</p>
+          </div>
           <span className="col-span-2 text-xs text-slate-500 md:col-span-1">최근 변경 {row.updated?new Date(row.updated).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'기록 없음'}</span>
           {row.notice && <p className="col-span-full text-xs font-medium text-amber-800">{row.notice}</p>}
         </div>)}
-        {!selected.length && <p className="py-4 text-center text-sm text-slate-500">{rows.length?'조건에 맞는 일정이 없습니다.':'오늘 기사에게 연결된 일정이 없습니다.'}</p>}
+        {!selected.length && <p className="py-4 text-center text-sm text-slate-500">{filter==='경비 미승인' && rows.some(row=>row.expenseStatus==='조회 실패')
+          ? '경비 조회 실패 · 새로고침해 주세요.'
+          : rows.length?'조건에 맞는 일정이 없습니다.':'오늘 기사에게 연결된 일정이 없습니다.'}</p>}
       </div>
-      <p className="mt-2 text-xs text-slate-500">30초마다 조회 · 최근 변경은 서버에 반영된 일정과 일지 기준입니다.</p>
+      <p className="mt-2 text-xs text-slate-500">30초마다 조회 · 최근 변경은 서버에 반영된 일정·일지·연결 경비 기준입니다.</p>
     </>}
   </section>;
 }
