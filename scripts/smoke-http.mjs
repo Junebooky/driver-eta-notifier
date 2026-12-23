@@ -357,6 +357,12 @@ try{
  assert.equal((await writeBoard({action:'pin',id:boardPost.id})).status,403);
  const boardHq=await fetch(base+discussionPath,{headers:{cookie}});
  assert.equal((await boardHq.json()).data[0].body,'지하 2층');
+ const tipPreview={action:'today',filter:'destination',preview:true,places:[{name:'호텔',lat:37.513,lng:127,passenger:'private'}]};
+ assert.equal((await writeBoard({...tipPreview,places:[]})).status,400);
+ assert.equal((await writeBoard({...tipPreview,places:Array(3).fill({name:'호텔'})})).status,400);
+ const preview=await (await writeBoard(tipPreview)).json();
+ assert.equal(preview.data[0].body,'지하 2층');
+ assert.equal(preview.unread,undefined);
  const incoming={id:randomUUID(),body:'확인',unread:true};
  boardReplies.push(incoming);
  const boardGet=query=>fetch(base+discussionPath+'?'+query,{headers:{cookie:driverCookie}});

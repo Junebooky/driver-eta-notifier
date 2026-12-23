@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {MessageCircle} from 'lucide-react';
 import {replyCount,closed,relevant,type Post,type Place} from '@/utils/discussion';
-export function TodayNotice({driver,places,open,notify}:{notify:(on:boolean)=>void;driver:string;places:Place[];open:(filter:string)=>void}){
+export function TodayNotice({driver,places,open,notify,previewId}:{previewId?:string;notify:(on:boolean)=>void;driver:string;places:Place[];open:(filter:string)=>void}){
   const [posts,setPosts]=useState<Post[]>([]);
   const [count,setCount]=useState(0);
   const itinerary=JSON.stringify(places);
@@ -28,8 +28,8 @@ export function TodayNotice({driver,places,open,notify}:{notify:(on:boolean)=>vo
     document.addEventListener('visibilitychange',load);
     return ()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',load);};
   },[driver,itinerary,notify]);
-  const hit=posts.find(p=>relevant(p,places));
-  const post=hit||posts.find(p=>p.pinned&&!closed(p));
+  const hit=posts.find(p=>p.id!==previewId&&relevant(p,places));
+  const post=hit||posts.find(p=>p.id!==previewId&&p.pinned&&!closed(p));
   return <>
     {count>0&&<button onClick={()=>open('inbox')} className="flex w-full items-center gap-3 rounded-2xl bg-white p-4 text-sm font-semibold">
       <MessageCircle size={18} className="text-[#1E60F3]"/>내 글에 새 댓글 {count}개

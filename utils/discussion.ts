@@ -29,3 +29,18 @@ export function relevant(p:Post,places:Place[]){
   return places.some(v=>located(v)&&located(p)?Math.hypot(v.lat-p.lat,(v.lng-p.lng)*.8)<.002:
     v.name.replace(/\s/g,'').toLowerCase()===p.place.replace(/\s/g,'').toLowerCase());
 }
+
+export const tipCategories=['실시간','장소 정보','주차 정보','공항 정보'];
+type Destination=Pick<import('@/types').LocationPreset,'category'|'name'|'shortName'|'lat'|'lng'>;
+const placeKey=(name:string)=>name.replace(/\s/g,'').toLowerCase();
+
+export function destinationPlaces(d:Destination){
+  const names=[d.name,d.shortName].map(n=>n?.trim()).filter(Boolean);
+  if(d.category==='HOME'||d.category==='RETURN'||names.some(n=>/자택|우리집|차고지|현재위치|현위치|내위치/.test(placeKey(n))))return [];
+  return names.filter((n,i)=>n.length<=200&&names.findIndex(v=>placeKey(v)===placeKey(n))===i)
+    .map(name=>located(d)?{name,lat:+d.lat.toFixed(3),lng:+d.lng.toFixed(3)}:{name});
+}
+
+export function isDestinationTip(p:Post,targets:Place[]){
+  return tipCategories.includes(p.category)&&targets.some(t=>placeKey(t.name)===placeKey(p.place)&&relevant(p,[t]));
+}

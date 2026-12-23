@@ -8,8 +8,8 @@ import {compressImageFileToDataUrl} from '@/utils/driverConvenience';
 
 const shortcuts=['진입 통제','차량 정체','주차 가능','주차 불가','픽업 위치'];
 const input='w-full rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-800 outline-[#1E60F3]';
-export function Composer({actor,post,places,close,save,busy,message}:{
-  actor:string;post?:Post;places:Place[];close:()=>void;save:(data:Record<string,unknown>)=>void;busy:boolean;message:string
+export function Composer({actor,post,target,places,close,save,busy,message}:{
+  target?:Place;actor:string;post?:Post;places:Place[];close:()=>void;save:(data:Record<string,unknown>)=>void;busy:boolean;message:string
 }){
   const ref=useRef<HTMLDialogElement>(null);
   const [body,setBody]=useState(post?.body||'');
@@ -65,6 +65,9 @@ export function Composer({actor,post,places,close,save,busy,message}:{
         {options.map((o,i)=><button type="button" key={i} className="block w-full border-b border-slate-100 p-2 text-left text-sm"
           onClick={()=>setPlace({name:o.name,lat:o.lat,lng:o.lng})}>{o.name}<small className="block text-slate-500">{o.address}</small></button>)}
       </div>
+      {target&&!post&&target.name!==place.name&&<button type="button" onClick={()=>setPlace(target)} className="flex max-w-full items-center gap-1 rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+        <MapPin size={14}/> <span className="truncate">현재 목적지 선택 · {target.name}</span>
+      </button>}
       {places.length>0&&<div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap text-xs text-slate-500">
         오늘 일정{places.map((p,i)=><button type="button" key={i} className="rounded-lg bg-blue-50 p-2 text-[#1E60F3]" onClick={()=>setPlace(p)}>{p.name}</button>)}
       </div>}

@@ -2,7 +2,7 @@
 
 import {useEffect,useRef,useState} from 'react';
 import {Bookmark,ChevronLeft,ChevronRight,MapPin,MessageCircle,MoreHorizontal,PenLine,RefreshCw,Search,ThumbsUp} from 'lucide-react';
-import {replyCount,categories,closed,relevant,type Place,type Post,type Reply} from '@/utils/discussion';
+import {tipCategories,isDestinationTip,replyCount,categories,closed,relevant,type Place,type Post,type Reply} from '@/utils/discussion';
 import {Composer} from './Composer';
 import {PlaceMap} from './PlaceMap';
 
@@ -28,8 +28,8 @@ function ReplyAvatar({r}:{r:Reply}){
   </span>;
 }
 
-export function Board({places=[],driver,promote,initialFilter=''}:{
-  places?:Place[];driver?:string;promote?:(p:Post)=>void;initialFilter?:string
+export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
+  targets?:Place[];places?:Place[];driver?:string;promote?:(p:Post)=>void;initialFilter?:string
 }){
   const [rows,setRows]=useState<Post[]>([]);
   const [actor,setActor]=useState('');
@@ -53,8 +53,9 @@ export function Board({places=[],driver,promote,initialFilter=''}:{
   const root=useRef<HTMLDivElement>(null);
   const lock=useRef(false);
   const hq=!!promote;
-  const itinerary=filter==='today'?JSON.stringify(places):'';
-  const filters=[['','전체 글'],['inbox','받은 댓글'+(total?' '+total:'')],...(hq?[['flags','신고함']]:[['today','오늘 일정']]),['map','지도'],['notice','공지'],['saved','저장'],['mine','내 글'],['archive','종료']];
+  const destination=filter==='destination';
+  const itinerary=destination?JSON.stringify(targets):filter==='today'?JSON.stringify(places):'';
+  const filters=[['','전체 글'],...(targets.length?[['destination','목적지 팁']]:[]),['inbox','받은 댓글'+(total?' '+total:'')],...(hq?[['flags','신고함']]:[['today','오늘 일정']]),['map','지도'],['notice','공지'],['saved','저장'],['mine','내 글'],['archive','종료']];
   const refresh=()=>setRevision(r=>r+1);
   useEffect(()=>{
     if(editor!==undefined)return;
@@ -69,7 +70,7 @@ export function Board({places=[],driver,promote,initialFilter=''}:{
       try{
         const order=++sequence.current;
         const params=new URLSearchParams({filter,category,q:query.trim(),offset:String(offset)});
-        const r=itinerary?await request('',{action:'today',actor:driver,places:JSON.parse(itinerary),category,q:query.trim(),offset})
+        const r=itinerary?await request('',{action:'today',filter,actor:driver,places:JSON.parse(itinerary),category,q:query.trim(),offset})
           :await request('?'+params);
         if(!live)return;
         if(r.hq!==hq||(!hq&&r.actor!==driver))throw Error('로그인 계정을 확인해 주세요.');
@@ -137,7 +138,7 @@ export function Board({places=[],driver,promote,initialFilter=''}:{
     finally{lock.current=false;setBusy(false);}
   }
   const page=rows.slice(0,30);
-  const items=filter==='today'?page.filter(p=>relevant(p,places)):page;
+  const items=destination?page.filter(p=>isDestinationTip(p,targets)):filter==='today'?page.filter(p=>relevant(p,places)):page;
   return <div ref={root} className="mx-auto w-full max-w-2xl flex-1 scroll-mt-24 space-y-3 p-3.5 text-slate-800">
     <header className="flex items-center justify-between gap-2">
       <div><h1 className="text-xl font-bold tracking-tight">기사 토론</h1><p className="mt-1 text-xs text-slate-500">우리 회사 기사 · 관리자 전용</p></div>
@@ -148,14 +149,15 @@ export function Board({places=[],driver,promote,initialFilter=''}:{
       <Search size={17} className="text-slate-400"/><input type="search" aria-label="토론 검색" placeholder="장소, 내용, 작성자 검색" maxLength={60} value={query} onChange={e=>{reset();setQuery(e.target.value);}} className="min-w-0 flex-1 text-sm outline-none"/>
     </label>
     <div className="flex gap-4 overflow-x-auto whitespace-nowrap">
-      {filters.map(([id,label])=><button key={id} aria-pressed={filter===id} onClick={()=>{reset();setFilter(id);}} className={'shrink-0 border-b-2 py-2 text-sm font-semibold '+(filter===id?'border-[#1E60F3] text-[#1E60F3]':'border-transparent text-slate-500')}>{label}</button>)}
+      {filters.map(([id,label])=><button key={id} aria-pressed={filter===id} onClick={()=>{if(destination||id==='destination')setCategory('');reset();setFilter(id);}} className={'shrink-0 border-b-2 py-2 text-sm font-semibold '+(filter===id?'border-[#1E60F3] text-[#1E60F3]':'border-transparent text-slate-500')}>{label}</button>)}
     </div>
-    <div className="flex gap-1.5 overflow-x-auto pb-1">{['',...categories].map(c=><button key={c} aria-pressed={category===c} onClick={()=>{reset();setCategory(c);}} className={chip+(c===category?selected:'bg-white text-slate-500')}>{c||'전체'}</button>)}</div>
+    <div className="flex gap-1.5 overflow-x-auto pb-1">{['',...(destination?tipCategories:categories)].map(c=><button key={c} aria-pressed={category===c} onClick={()=>{reset();setCategory(c);}} className={chip+(c===category?selected:'bg-white text-slate-500')}>{c||'전체'}</button>)}</div>
+    {destination&&<p className="flex items-center gap-1 text-sm font-semibold text-slate-600"><MapPin size={15}/>{targets[0]?.name}</p>}
     {message&&editor===undefined&&<p role="status" className="sticky top-16 z-10 rounded-xl bg-slate-100 p-3 text-sm">{message}</p>}
     {filter==='map' && items.length>0 && <PlaceMap posts={items} choose={setFocus} focus={focus}/>}
     {!items.length&&!message&&<div className="rounded-2xl bg-white px-4 py-12 text-center text-sm text-slate-500">
       <MessageCircle size={28} className="mx-auto mb-3 text-slate-300"/>
-      {!loaded?'글을 불러오는 중…':filter==='today'?'오늘 일정에 맞는 현장 정보가 아직 없습니다.':query||category||filter?'조건에 맞는 글이 없습니다.':'첫 글을 남겨 보세요. 주차 위치나 진입 방법도 좋아요.'}
+      {!loaded?'글을 불러오는 중…':destination&&!category&&!query?'이 목적지에 공유된 팁이 아직 없습니다.':filter==='today'?'오늘 일정에 맞는 현장 정보가 아직 없습니다.':query||category||filter?'조건에 맞는 글이 없습니다.':'첫 글을 남겨 보세요. 주차 위치나 진입 방법도 좋아요.'}
     </div>}
     {items.filter(p=>!focus||!items.some(row=>row.id===focus)||p.id===focus).map(p=>{
       const send=(action:string,enabled=true)=>void act({action,id:p.id,enabled});
@@ -211,6 +213,6 @@ export function Board({places=[],driver,promote,initialFilter=''}:{
       <button disabled={!offset} onClick={()=>{reset(offset-30);root.current?.scrollIntoView();}}><ChevronLeft size={18}/>이전</button>
       <button disabled={rows.length<=30} onClick={()=>{reset(offset+30);root.current?.scrollIntoView();}}>다음<ChevronRight size={18}/></button>
     </div>}
-    {editor!==undefined&&<Composer actor={actor} post={editor||undefined} places={places} close={()=>{setEditor(undefined);setMessage('');}} save={act} busy={busy} message={message}/>}
+    {editor!==undefined&&<Composer target={targets[0]} actor={actor} post={editor||undefined} places={places} close={()=>{setEditor(undefined);setMessage('');}} save={act} busy={busy} message={message}/>}
   </div>;
 }

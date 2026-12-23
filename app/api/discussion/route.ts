@@ -105,6 +105,9 @@ async function handle(req:Request){
       }
       if(action==='today'){
         if(hq||!Array.isArray(input.places)||input.places.length>500)return fail('일정을 확인해 주세요.');
+        const destination=input.filter==='destination';
+        if(destination&&(!input.places.length||input.places.length>2))return fail('목적지를 확인해 주세요.');
+        const preview=destination&&input.preview===true;
         const places=input.places.map((p:unknown)=>{
           if(!p||typeof p!=='object'||!('name' in p))throw Error();
           const name=clean(p.name,200);
@@ -112,11 +115,11 @@ async function handle(req:Request){
           return located(point)?{name,lat:+point.lat.toFixed(3),lng:+point.lng.toFixed(3)}:{name};
         });
         const [r,counts]=await Promise.all([supabaseAdmin.rpc('discussion_today',{p_org:s.org,p_actor:actor,p_data:{
-          places,category:clean(input.category,15),q:clean(input.q,60),filter:input.filter==='home'?'home':'today',
+          places,category:clean(input.category,15),q:clean(input.q,60),filter:destination?'destination':input.filter==='home'?'home':'today',
           offset:Math.min(100000,Math.max(0,parseInt(input.offset,10)||0)),
-        }}),replies('counts')]);
+        }}),preview?null:replies('counts')]);
         if(r.error||!Array.isArray(r.data))return fail('오늘 일정 정보를 조회하지 못했습니다.',503);
-        return privateJson({ok:true,actor,hq,data:r.data,unread:counts.data});
+        return privateJson({ok:true,actor,hq,data:preview?r.data.slice(0,5):r.data,unread:counts?.data});
       }
       if(!['create','edit','delete','reply','removeReply','help','save','flag','valid','end','pin','resolve'].includes(action))return fail('요청을 확인해 주세요.');
       if(!hq && ['pin','resolve'].includes(action))return fail('관리자만 가능합니다.',403);

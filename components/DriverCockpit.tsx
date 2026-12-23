@@ -37,7 +37,8 @@ import { getFieldTipsCount } from '@/utils/fieldTipData';
 import { ScheduleTab } from '@/components/ScheduleTab';
 import { Board } from './discussion/Board';
 import { TodayNotice } from './discussion/TodayNotice';
-import { tripPlaces } from '@/utils/discussion';
+import { DestinationTips } from './discussion/DestinationTips';
+import { destinationPlaces, tripPlaces } from '@/utils/discussion';
 import { DriverBottomNav, type DriverTab } from '@/components/DriverBottomNav';
 import { ScheduleItem, scheduleToPresets } from '@/data/ferrariSchedules';
 import { PredictionResult } from '@/app/api/route/prediction/route';
@@ -833,6 +834,7 @@ export default function DriverCockpit() {
     };
   },[activeTab,profile.driverId]);
   const [unread,setUnread]=useState(false);
+  const [previewId,setPreviewId]=useState('');
   const [discussionFilter,setDiscussionFilter]=useState('');
   const selectDriverTab = (tab: DriverTab) => {
     haptics.lightTap();
@@ -1744,6 +1746,7 @@ export default function DriverCockpit() {
   }, [isAdminRoute, adminWaypoints, waypoints]);
 
   // Match destination to HQ Field Knowledge for automatic contextual tip card
+  const targets=destination ? destinationPlaces(destination) : [];
   const matchedDestinationKnowledge = useMemo(
     () => matchFieldKnowledgeForPlace(sharedFieldKnowledge, destination?.name || destination?.shortName, destination?.address),
     [sharedFieldKnowledge, destination?.name, destination?.shortName, destination?.address]
@@ -1812,7 +1815,7 @@ export default function DriverCockpit() {
                 {todayTrips[0] && <span className="mt-1 block truncate text-sm text-slate-500">{todayTrips[0].pickup_time} · {todayTrips[0].customer_name} · {todayTrips[0].vehicle_plate}</span>}
               </span><span className="shrink-0 text-sm font-medium text-[#1E60F3]">일정 관리</span>
             </button>
-            {profile.driverId && <TodayNotice notify={setUnread} key={profile.driverId} driver={profile.driverId} places={tripPlaces(todayTrips)}
+            {profile.driverId && <TodayNotice previewId={previewId} notify={setUnread} key={profile.driverId} driver={profile.driverId} places={tripPlaces(todayTrips)}
               open={filter=>{setDiscussionFilter(filter);selectDriverTab('discussion');}}/>}
             {/* 1. Origin / Destination Separate Selection & Bidirectional Swap (⇄) UX + Top 4 Quick Utility Bar */}
             <OriginDestinationSelector
@@ -1850,6 +1853,9 @@ export default function DriverCockpit() {
               fieldTipsCount={currentFieldTipsCount}
               isLocatingGps={isLocating}
             />
+
+            {profile.driverId && targets.length>0 && <DestinationTips onPreview={setPreviewId} key={profile.driverId+JSON.stringify(targets)}
+              driver={profile.driverId} targets={targets} open={()=>{setDiscussionFilter('destination');selectDriverTab('discussion');}}/>}
 
             {/* 1-B. 목적지 연동 현장 지식 자동 요약 카드 (매칭되는 현장 지식이 있을 때만 노출) */}
             {matchedDestinationKnowledge && (
@@ -1992,7 +1998,7 @@ export default function DriverCockpit() {
             />
           </div>
         ) : activeTab === 'discussion' ? (
-          <Board key={profile.driverId} driver={profile.driverId} places={tripPlaces(todayTrips)} initialFilter={discussionFilter}/>
+          <Board key={profile.driverId} driver={profile.driverId} places={tripPlaces(todayTrips)} targets={targets} initialFilter={discussionFilter}/>
         ) : activeTab === 'schedule' ? (
           <div className="flex-1 p-3.5 animate-fade-in">
             <ScheduleTab
