@@ -1,4 +1,5 @@
 'use client';
+import { MonthlyStatsButton } from './driver/MonthlyStats';
 import { TripReview, type ReviewAction } from './driver/TripReview';
 import { ExpenseModal } from './ExpenseModal';
 import { stage, sendWrite, hasPendingDraft, settleDraft, forget } from '@/utils/driverOutbox';
@@ -976,6 +977,7 @@ const DrivingLogModalContent: React.FC<{
               </div>
 
               <div className="flex items-center space-x-2">
+                {!logData.isDemoFixture && driverProfile.driverId && <MonthlyStatsButton key={driverProfile.driverId} />}
                 {logData.isDemoFixture ? (
                   <button
                     type="button"

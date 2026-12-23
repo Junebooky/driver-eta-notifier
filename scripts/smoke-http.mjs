@@ -76,6 +76,11 @@ const provider=createServer(async(req,res)=>{
     url.searchParams.get('session_id')==='eq.'+subscription?.session_id)subscription=undefined;
   return json(200,subscription?[subscription]:[]);
  }
+ if(url.searchParams.has('driving_date') && url.searchParams.get('driving_date')?.startsWith('gte.') ||
+    url.searchParams.get('expense_date')?.startsWith('gte.')){
+  assert.equal(url.searchParams.get('driver_id'),'eq.'+driverId);
+  assert.equal(url.searchParams.get('organization_id'),'eq.vip_limousine_korea');
+ }
  const matches=row=>row && [...url.searchParams].every(([key,value])=>
    value.startsWith('eq.') ? String(row[key])===value.slice(3) : value!=='is.null' || row[key]==null);
  if(url.pathname==='/rest/v1/driving_logs'){
@@ -348,6 +353,19 @@ try{
  assert.equal((await listExpenses(driverCookie))[0].status,'승인 완료');
  assert.equal((await post('/api/driving-logs',report,driverCookie,{origin:base})).status,403);
  assert.equal((await post('/api/expenses',expense,driverCookie,{origin:base})).status,403);
+ const month=today.slice(0,7);
+ const monthly=(session,query='month='+month)=>fetch(base+'/api/driver/monthly?'+query,{headers:{cookie:session}});
+ assert.equal((await monthly(cookie)).status,403);
+ assert.equal((await monthly(driverCookie,'month=2026-13')).status,400);
+ assert.equal((await monthly(driverCookie,'month='+month+'&driverId='+randomUUID())).status,403);
+ const response=await monthly(driverCookie);
+ assert.match(response.headers.get('cache-control'),/no-store/);
+ const {stats}=await ok(response);
+ assert.deepEqual([stats.days,stats.logs,stats.minutes,stats.km,stats.expenses,stats.amount],[1,1,660,100,1,5200]);
+ assert.equal(JSON.stringify(stats).includes(driverId),false);
+ failExpenseQuery=true;
+ assert.equal((await monthly(driverCookie)).status,503);
+ failExpenseQuery=false;
  const reviewed=(await ok(await board(cookie))).rows[0];
  assert.equal(reviewed.report,'승인 완료');
  assert.equal(reviewed.expenseStatus,'1건 승인 완료');
@@ -366,6 +384,7 @@ try{
  assert.equal((await fetch(base+'/api/driver',{headers:{cookie:driverCookie}})).status,401);
  assert.equal((await fetch(base+'/api/auth/session',{headers:{cookie:driverCookie}})).status,401);
  const deviceCookie='cockpit_session=cockpit_d1.'+deviceSecret;
+ assert.equal((await monthly(deviceCookie)).status,403);
  await assertPageRedirect('/',deviceCookie,'/driver/reports');
  assert.equal((await fetch(base+'/driver/reports',{headers:{cookie:deviceCookie}})).status,200);
  assert.equal((await fetch(base+'/api/hq/report-workbook?download=1',{headers:{cookie:deviceCookie}})).status,403);
