@@ -1,5 +1,6 @@
 'use client';
 
+import { LogMap } from '@/components/driver/LogMap';
 import React, { useState, useEffect } from 'react';
 import {
   FileText,
@@ -385,6 +386,7 @@ export const HqDrivingLogDetailPanel: React.FC<HqDrivingLogDetailPanelProps> = (
           </HqSectionTitle>
         </div>
 
+        <LogMap key={log.id} stops={log.stops} date={log.rawDate} clockIn={log.clockIn}/>
         {log.stops.length === 0 ? (
           <p className="rounded-[14px] bg-[#FAFBFD] py-5 text-center text-[12px] text-[#8492A4]">
             등록된 운행 경로 일정이 없습니다.

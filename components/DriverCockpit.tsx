@@ -205,6 +205,7 @@ export default function DriverCockpit() {
   // Map search callback state for Driving Log 일정 추가
   const [isSelectingForSchedule, setIsSelectingForSchedule] = useState(false);
   const [selectedLocationForSchedule, setSelectedLocationForSchedule] = useState<{
+    lat?: number; lng?: number;
     name: string;
     address?: string;
   } | null>(null);
@@ -1294,6 +1295,7 @@ export default function DriverCockpit() {
     // Route back to Driving Log 일정 추가 if requested from AddScheduleModal
     if (isSelectingForSchedule) {
       setSelectedLocationForSchedule({
+        lat:loc.lat,lng:loc.lng,
         name: loc.name || loc.shortName,
         address: loc.address,
       });
@@ -1477,6 +1479,12 @@ export default function DriverCockpit() {
       console.warn('[EventLeg] Could not start navigation:', err);
     });
 
+    // Record the selected pair immediately even if the external navigator suspends this page.
+    if(profile.driverId && leg.scheduleId)void syncNavigationRouteToDrivingLog({snapshot,routeResult:{
+      durationMinutes:0,distanceKm:0,etaFormatted:'--:--',source:'unverified',isFresh:false,
+      departureTimeFormatted:snapshot.departureTimeFormatted,computedAt:snapshot.clickedAt.toISOString(),
+      routeFingerprint:snapshot.idempotencyKey,
+    }});
     void freshEtaPromise.then((fresh) => {
       if (actionSeq !== directLegActionSeqRef.current) return;
       setRouteEstimate({

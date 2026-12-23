@@ -27,6 +27,11 @@ export interface RouteStopItem {
   routeFingerprint?: string;
   actionIdempotencyKey?: string;
   isDraftNavigation?: boolean;
+  note?: string;
+  mapOrigin?: import('./logMap').Pin;
+  mapVia?: import('./logMap').Pin[];
+  mapPath?: import('./logMap').Path;
+  arrivalConfirmed?: boolean;
 }
 
 export interface DrivingLogData {

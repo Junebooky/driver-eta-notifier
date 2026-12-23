@@ -12,10 +12,11 @@ interface AddScheduleModalProps {
   onSave: (stop: RouteStopItem) => void;
   editingStop?: RouteStopItem | null;
   onOpenMapSearch?: () => void;
-  selectedLocationFromMap?: { name: string; address?: string } | null;
+  selectedLocationFromMap?: { name: string; address?: string; lat?:number; lng?:number } | null;
 }
 
 interface StoredSearchItem {
+  lat?:number; lng?:number;
   name?: string;
   shortName?: string;
   address?: string;
@@ -44,7 +45,7 @@ const getStoredRecentLocations = (): Array<{ name: string; address: string }> =>
             .slice(0, 4)
             .map((item) => ({
               name: item.name || item.shortName || '',
-              address: item.address || '',
+              address: item.address || '', lat:item.lat,lng:item.lng,
             }))
             .filter((item) => Boolean(item.name));
           if (valid.length > 0) {
@@ -64,11 +65,12 @@ const AddScheduleModalContent: React.FC<{
   onSave: (stop: RouteStopItem) => void;
   editingStop?: RouteStopItem | null;
   onOpenMapSearch?: () => void;
-  selectedLocationFromMap?: { name: string; address?: string } | null;
+  selectedLocationFromMap?: { name: string; address?: string; lat?:number; lng?:number } | null;
 }> = ({ onClose, onSave, editingStop, onOpenMapSearch, selectedLocationFromMap }) => {
   // Derive initial values purely
   const [time, setTime] = useState(() => {
     if (editingStop?.time) return editingStop.time;
+    if (editingStop?.isDraftNavigation) return '';
     if (editingStop?.departureTime) return editingStop.departureTime;
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
@@ -76,6 +78,7 @@ const AddScheduleModalContent: React.FC<{
     return `${hh}:${mm}`;
   });
 
+  const [point,setPoint]=useState<{lat?:number;lng?:number}>(selectedLocationFromMap || editingStop || {});
   const [place, setPlace] = useState(
     () => selectedLocationFromMap?.name || editingStop?.place || ''
   );
@@ -131,6 +134,7 @@ const AddScheduleModalContent: React.FC<{
   const handlePlaceChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setPlace(val);
+    setPoint({});
     setAddress('');
 
     if (searchTimeoutRef.current) {
@@ -150,7 +154,7 @@ const AddScheduleModalContent: React.FC<{
         setSearchSuggestions(
           pois.slice(0, 5).map((p) => ({
             name: p.name,
-            address: p.address,
+            address: p.address, lat:p.lat,lng:p.lng,
           }))
         );
       } catch (err) {
@@ -161,7 +165,8 @@ const AddScheduleModalContent: React.FC<{
     }, 250);
   };
 
-  const handleSelectLocation = (loc: { name: string; address: string }) => {
+  const handleSelectLocation = (loc: { name: string; address: string;lat?:number;lng?:number }) => {
+    setPoint(loc);
     haptics.selection();
     setPlace(loc.name);
     setAddress(loc.address);
@@ -186,6 +191,10 @@ const AddScheduleModalContent: React.FC<{
 
     haptics.success();
     const newStop: RouteStopItem = {
+      ...editingStop,
+      lat:point.lat,lng:point.lng,
+      mapPath:point.lat===editingStop?.lat && point.lng===editingStop?.lng?editingStop?.mapPath:undefined,
+      arrivalConfirmed:editingStop?.isDraftNavigation ? time.trim()!==editingStop.departureTime : undefined,
       id: editingStop?.id || `stop-${Date.now()}`,
       time: time.trim(),
       place: place.trim(),
@@ -221,7 +230,7 @@ const AddScheduleModalContent: React.FC<{
       <div className="flex-1 overflow-y-auto px-5 py-3 space-y-4">
         {/* 1. 시간 (탭 시 모바일 친화형 휠 타임피커 모달 오픈) */}
         <div>
-          <label className="block text-xs sm:text-[13px] font-bold text-slate-700 mb-1.5">시간</label>
+          <label className="block text-xs sm:text-[13px] font-bold text-slate-700 mb-1.5">{editingStop?.isDraftNavigation?'도착 시각':'시간'}</label>
           <div className="relative flex items-center">
             <Clock className="absolute left-3.5 w-4 h-4 text-slate-400 pointer-events-none stroke-[2]" />
             <input

@@ -47,6 +47,8 @@ export interface FreshEtaSnapshot {
 }
 
 export interface FreshEtaRouteResult {
+  mapPath?: import('./logMap').Path;
+  pathAction?: string;
   durationMinutes: number;
   distanceKm: number;
   etaFormatted: string; // HH:mm
@@ -212,6 +214,8 @@ export async function fetchFreshEtaRoute(snapshot: FreshEtaSnapshot): Promise<Fr
       source: data.source || (data.isMock ? 'haversine_mock' : 'tmap_fresh'),
       isFresh,
       routeFingerprint: data.routeFingerprint || `${origin.lat},${origin.lng}->${destination.lat},${destination.lng}`,
+      mapPath: data.mapPath,
+      pathAction: snapshot.idempotencyKey,
       trafficSummary: data.trafficSummary || (isValidDuration ? '실시간 교통 반영' : '경로 정보 없음'),
       estimatedTollWon: data.estimatedTollWon ?? null,
       isUnavailable: !isValidDuration,
@@ -318,6 +322,7 @@ export async function syncNavigationRouteToDrivingLog(params: {
 
     const activeLog = loadDrivingLogDraft(defaultProfile, undefined, todayIso, bookingId);
 
+    if(activeLog.status==='submitted')return {success:false,isDuplicate:false,error:'이미 제출한 일지입니다.'};
     const stops = activeLog.stops || [];
 
     // 2. Idempotency Check: Prevent duplicate stop if already added with same idempotency key or destination in 60s
@@ -359,6 +364,11 @@ export async function syncNavigationRouteToDrivingLog(params: {
       routeFingerprint: routeResult.routeFingerprint,
       actionIdempotencyKey: idempotencyKey,
       isDraftNavigation: true,
+      mapOrigin: {name:originDisplay,lat:origin.lat,lng:origin.lng},
+      mapVia: (snapshot.isAdminRoute?snapshot.adminWaypoints:snapshot.waypoints)?.map(w=>({
+        name:w.shortName||w.name,lat:w.lat,lng:w.lng,
+      })),
+      mapPath: routeResult.pathAction===idempotencyKey ? routeResult.mapPath : undefined,
     };
 
     activeLog.stops = [...stops, newStop];

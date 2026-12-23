@@ -9,7 +9,7 @@ export function placeFromLookup(data: {buildingName?:unknown; address?:unknown})
   return place ? {place,address:address || undefined} : undefined;
 }
 
-// A single reading per tap. Never attach coordinates or the navigation destination to the log.
+// Only the point explicitly recorded by a tap, rounded to roughly 10 m.
 export async function locateQuickStop(signal:AbortSignal) {
   if(!navigator.geolocation || !navigator.onLine)return;
   const {coords}=await new Promise<GeolocationPosition>((resolve,reject)=>{
@@ -19,10 +19,11 @@ export async function locateQuickStop(signal:AbortSignal) {
   const query=new URLSearchParams({lat:String(coords.latitude),lng:String(coords.longitude)});
   const res=await fetch('/api/reverse-geocode?'+query,{cache:'no-store',signal});
   if(!res.ok)return;
-  return placeFromLookup(await res.json());
+  const result=placeFromLookup(await res.json());
+  return result && {...result,lat:+coords.latitude.toFixed(4),lng:+coords.longitude.toFixed(4)};
 }
 
-export function attachQuickPlace(stops:RouteStopItem[], original:RouteStopItem, location:{place:string;address?:string}) {
+export function attachQuickPlace(stops:RouteStopItem[], original:RouteStopItem, location:{place:string;address?:string;lat?:number;lng?:number}) {
   const index=stops.findIndex(stop=>stop.id===original.id && stop.place===unknownPlace &&
     stop.time===original.time && stop.memo===original.memo && !stop.address);
   if(index<0)return stops;

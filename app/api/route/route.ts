@@ -2,6 +2,8 @@ import { verifyServerAuth } from '@/lib/auth/serverAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { calculateHaversineEstimate } from '@/utils/navigation';
 
+import { roadGeometry } from '@/utils/logMap';
+
 interface CacheEntry {
   data: {
     distanceKm: number;
@@ -78,7 +80,9 @@ async function handleRouteCalculation(
   const apiKey = process.env.TMAP_API_KEY;
 
   const bypassCache = Boolean(options?.bypassCache || options?.purpose === 'action');
-  const cacheKey = getCacheKey(startLat, startLng, endLat, endLng, passList);
+  const withPath = options?.purpose === 'action' || options?.purpose === 'log-map';
+  const cacheKey = withPath ? `road:${startLat},${startLng}->${endLat},${endLng}:${passList||''}` :
+    getCacheKey(startLat, startLng, endLat, endLng, passList);
   const nowTimestamp = options?.clientTimestamp && Math.abs(Date.now() - options.clientTimestamp) < 300000
     ? options.clientTimestamp
     : Date.now();
@@ -274,6 +278,7 @@ async function handleRouteCalculation(
       const etaFormatted = `${hours}:${minutes}`;
 
       const resultData = {
+        ...(withPath ? {mapPath: roadGeometry(data.features)} : {}),
         distanceKm,
         durationMinutes,
         etaFormatted,

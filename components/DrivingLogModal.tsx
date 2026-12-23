@@ -5,6 +5,7 @@ import { TripReview, type ReviewAction } from './driver/TripReview';
 import { ExpenseModal } from './ExpenseModal';
 import { stage, sendWrite, hasPendingDraft, settleDraft, forget } from '@/utils/driverOutbox';
 
+import { LogMap } from '@/components/driver/LogMap';
 import React, { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import {
@@ -87,7 +88,7 @@ interface DrivingLogModalProps {
   onOpenProfileModal?: () => void;
   onUpdateProfile?: (patch: Partial<DriverProfile>) => void;
   onOpenLocationSearch?: () => void;
-  selectedLocationFromMap?: { name: string; address?: string } | null;
+  selectedLocationFromMap?: { name: string; address?: string; lat?:number; lng?:number } | null;
 }
 
 const DrivingLogModalContent: React.FC<{
@@ -99,7 +100,7 @@ const DrivingLogModalContent: React.FC<{
   onOpenProfileModal?: () => void;
   onUpdateProfile?: (patch: Partial<DriverProfile>) => void;
   onOpenLocationSearch?: () => void;
-  selectedLocationFromMap?: { name: string; address?: string } | null;
+  selectedLocationFromMap?: { name: string; address?: string; lat?:number; lng?:number } | null;
 }> = ({
   presentation,
   onClose,
@@ -397,7 +398,7 @@ const DrivingLogModalContent: React.FC<{
                   ...localStop,
                   memo: localStop.memo || matchedDb.memo,
                   place: localStop.place || matchedDb.place,
-                  time: localStop.time || matchedDb.time || localStop.departureTime || '',
+                  time: localStop.time || matchedDb.time || (localStop.isDraftNavigation ? '' : localStop.departureTime) || '',
                 };
               }
               return localStop;
@@ -706,7 +707,7 @@ const DrivingLogModalContent: React.FC<{
     const stopsMapped = sortedStops.map((s) => ({
       ...s,
       id: s.id,
-      time: s.time || s.departureTime || '',
+      time: s.isDraftNavigation ? s.time || '' : s.time || s.departureTime || '',
       place: s.place,
       memo: s.memo || (s as any).note || '',
       note: s.memo || (s as any).note || '',
@@ -1248,6 +1249,7 @@ const DrivingLogModalContent: React.FC<{
                     }}/>현재 위치로 장소 입력
                 </label>
               </div>
+              {useLocation && <p className="text-[11px] text-slate-500">버튼을 누른 지점의 좌표가 운행일지에 함께 저장됩니다.</p>}
               {([
                 [['departure','출발'],['arrival','도착'],['waiting','대기']],
                 [['clock_in','출근'],['pickup','승차'],['dropoff','하차'],['clock_out','퇴근']],
@@ -1390,6 +1392,8 @@ const DrivingLogModalContent: React.FC<{
               )}
             </div>
 
+            {!logData.isDemoFixture && <LogMap key={logData.reportId+logData.status} stops={logData.stops} date={logData.rawDate}
+              clockIn={logData.clockIn} submitted={logData.status==='submitted'}/>}
             {/* Timeline List or Empty State */}
             {logData.stops.length > 0 ? (
               <div className="relative pl-1 pr-1 flex flex-col pt-1">

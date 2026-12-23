@@ -238,6 +238,7 @@ test('3. Navigation: "추가하기" creates driving log draft; "내비만 실행
         json: async () => ({
           distanceKm: 55,
           durationMinutes: 40,
+          mapPath: [[127.02,37.5],[126.4512,37.4495]],
           etaFormatted: '10:50',
           isCached: false,
           source: 'tmap_fresh',
@@ -269,6 +270,8 @@ test('3. Navigation: "추가하기" creates driving log draft; "내비만 실행
     assert.equal(resultLog.logSyncResult?.success, true);
     assert.equal(resultLog.logSyncResult?.isDuplicate, false);
     assert.equal(resultLog.logSyncResult?.stop?.place, '인천공항 T1');
+    assert.equal(resultLog.logSyncResult?.stop?.mapOrigin?.lat,mockOrigin.lat);
+    assert.deepEqual(resultLog.logSyncResult?.stop?.mapPath,[[127.02,37.5],[126.4512,37.4495]]);
     assert.equal(resultLog.logSyncResult?.stop?.time, ''); // Arrival time NOT fabricated
     assert.equal(resultLog.logSyncResult?.stop?.departureTime, '10:10');
     assert.equal(resultLog.logSyncResult?.stop?.predictedEta, '10:50');

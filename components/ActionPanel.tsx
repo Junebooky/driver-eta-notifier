@@ -142,6 +142,7 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({
       bookingId,
       driverProfile: profile,
     });
+    setFreshRouteResult(null);
     setFreshSnapshot(snapshot);
     setIsNaviConfirmOpen(true);
     setIsLoadingFreshEta(true);
