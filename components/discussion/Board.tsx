@@ -1,0 +1,174 @@
+'use client';
+
+import {useEffect,useRef,useState} from 'react';
+import {Bookmark,ChevronLeft,ChevronRight,MapPin,MessageCircle,MoreHorizontal,PenLine,RefreshCw,Search,ThumbsUp} from 'lucide-react';
+import {categories,closed,relevant,type Place,type Post,type Reply} from '@/utils/discussion';
+import {Composer} from './Composer';
+import {PlaceMap} from './PlaceMap';
+
+const api='/api/discussion';
+const stamp=(date:string)=>new Date(date).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+async function request(path:string,body?:object){
+  const res=await fetch(api+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+  const value=await res.json();
+  if(!res.ok||!value.ok)throw Error(value.error||'연결을 확인해 주세요.');
+  return value;
+}
+const problem=(e:unknown)=>e instanceof Error&&/[가-힣]/.test(e.message)?e.message:'연결을 확인한 뒤 다시 시도해 주세요.';
+const chip='shrink-0 rounded-full px-3 py-2 text-[13px] font-semibold ';
+const selected='bg-[#EDF3FF] text-[#1E60F3]';
+const plain='bg-slate-50 text-slate-600';
+
+export function Board({places=[],driver,promote,initialFilter=''}:{
+  places?:Place[];driver?:string;promote?:(p:Post)=>void;initialFilter?:string
+}){
+  const [rows,setRows]=useState<Post[]>([]);
+  const [actor,setActor]=useState('');
+  const [category,setCategory]=useState('');
+  const [filter,setFilter]=useState(initialFilter);
+  const [query,setQuery]=useState('');
+  const [offset,setOffset]=useState(0);
+  const [revision,setRevision]=useState(0);
+  const [busy,setBusy]=useState(false);
+  const [loaded,setLoaded]=useState(false);
+  const [message,setMessage]=useState('');
+  const [editor,setEditor]=useState<Post|null|undefined>();
+  const [menu,setMenu]=useState('');
+  const [thread,setThread]=useState('');
+  const [replies,setReplies]=useState<Reply[]>([]);
+  const [reply,setReply]=useState('');
+  const [focus,setFocus]=useState('');
+  const root=useRef<HTMLDivElement>(null);
+  const lock=useRef(false);
+  const hq=!!promote;
+  const itinerary=filter==='today'?JSON.stringify(places):'';
+  const filters=[['','전체 글'],...(hq?[['flags','신고함']]:[['today','오늘 일정']]),['map','지도'],['notice','공지'],['saved','저장'],['mine','내 글'],['archive','종료']];
+  const refresh=()=>setRevision(r=>r+1);
+  useEffect(()=>{
+    if(editor!==undefined)return;
+    const poll=()=>{if(!document.hidden)refresh();};
+    const timer=setInterval(poll,45000);
+    document.addEventListener('visibilitychange',poll);
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',poll);};
+  },[editor]);
+  useEffect(()=>{
+    let live=true;
+    const timer=setTimeout(async()=>{
+      try{
+        const params=new URLSearchParams({filter,category,q:query.trim(),offset:String(offset)});
+        const r=itinerary?await request('',{action:'today',actor:driver,places:JSON.parse(itinerary),category,q:query.trim(),offset})
+          :await request('?'+params);
+        if(!live)return;
+        if(r.hq!==hq||(!hq&&r.actor!==driver))throw Error('로그인 계정을 확인해 주세요.');
+        setActor(r.actor);setRows(r.data);
+        if(driver&&!filter&&!query&&!category&&!offset){
+          try{localStorage.setItem('discussion-seen:'+driver,String(Date.now()));}catch{}
+        }
+      }catch(e){if(live){setRows([]);setActor('');setMessage(problem(e));}}
+      finally{if(live)setLoaded(true);}
+    },query?250:0);
+    return ()=>{live=false;clearTimeout(timer);};
+  },[revision,filter,category,query,offset,hq,driver,itinerary]);
+  useEffect(()=>{
+    if(!thread)return;
+    let live=true;
+    void request('?id='+thread).then(r=>{if(live&&r.actor===actor)setReplies(r.data);})
+      .catch(e=>{if(live)setMessage(problem(e));});
+    return ()=>{live=false;};
+  },[thread,revision,actor]);
+  function reset(page=0){
+    setMenu('');setThread('');setReplies([]);setReply('');setFocus('');setOffset(page);
+    setMessage('');
+  }
+  async function act(data:Record<string,unknown>){
+    if(lock.current||!actor)return;
+    lock.current=true;setBusy(true);setMessage('');
+    try{
+      await request('',{...data,actor});
+      setMenu('');
+      if(data.action==='create'){
+        setCategory('');setQuery('');setFilter('');reset();root.current?.scrollIntoView({block:'start'});
+      }
+      if(data.action==='reply')setReply('');
+      if(data.action==='delete'||data.action==='end')reset();
+      if(data.action==='flag'&&data.enabled)setMessage('본사에 검토를 요청했습니다.');
+      setEditor(undefined);refresh();
+    }catch(e){setMessage(problem(e));}
+    finally{lock.current=false;setBusy(false);}
+  }
+  const page=rows.slice(0,30);
+  const items=filter==='today'?page.filter(p=>relevant(p,places)):page;
+  return <div ref={root} className="mx-auto w-full max-w-2xl flex-1 scroll-mt-24 space-y-3 p-3.5 text-slate-800">
+    <header className="flex items-center justify-between gap-2">
+      <div><h1 className="text-xl font-bold tracking-tight">기사 토론</h1><p className="mt-1 text-xs text-slate-500">우리 회사 기사 · 관리자 전용</p></div>
+      <button aria-label="토론 새로고침" className="ml-auto p-2 text-slate-500" onClick={()=>{setMessage('');refresh();}}><RefreshCw size={17}/></button>
+      <button disabled={!actor} onClick={()=>{setMessage('');setEditor(null);}} className="flex items-center gap-1.5 rounded-xl bg-[#1E60F3] px-3.5 py-3 text-sm font-semibold text-white disabled:opacity-40"><PenLine size={16}/>글쓰기</button>
+    </header>
+    <label className="flex items-center gap-2 rounded-xl bg-white px-3 py-3 shadow-[0_2px_12px_#0f172a08]">
+      <Search size={17} className="text-slate-400"/><input type="search" aria-label="토론 검색" placeholder="장소, 내용, 작성자 검색" maxLength={60} value={query} onChange={e=>{reset();setQuery(e.target.value);}} className="min-w-0 flex-1 text-sm outline-none"/>
+    </label>
+    <div className="flex gap-4 overflow-x-auto whitespace-nowrap">
+      {filters.map(([id,label])=><button key={id} aria-pressed={filter===id} onClick={()=>{reset();setFilter(id);}} className={'shrink-0 border-b-2 py-2 text-sm font-semibold '+(filter===id?'border-[#1E60F3] text-[#1E60F3]':'border-transparent text-slate-500')}>{label}</button>)}
+    </div>
+    <div className="flex gap-1.5 overflow-x-auto pb-1">{['',...categories].map(c=><button key={c} aria-pressed={category===c} onClick={()=>{reset();setCategory(c);}} className={chip+(c===category?selected:'bg-white text-slate-500')}>{c||'전체'}</button>)}</div>
+    {message&&editor===undefined&&<p role="status" className="sticky top-16 z-10 rounded-xl bg-slate-100 p-3 text-sm">{message}</p>}
+    {filter==='map' && items.length>0 && <PlaceMap posts={items} choose={setFocus} focus={focus}/>}
+    {!items.length&&!message&&<div className="rounded-2xl bg-white px-4 py-12 text-center text-sm text-slate-500">
+      <MessageCircle size={28} className="mx-auto mb-3 text-slate-300"/>
+      {!loaded?'글을 불러오는 중…':filter==='today'?'오늘 일정에 맞는 현장 정보가 아직 없습니다.':query||category||filter?'조건에 맞는 글이 없습니다.':'첫 글을 남겨 보세요. 주차 위치나 진입 방법도 좋아요.'}
+    </div>}
+    {items.filter(p=>!focus||!items.some(row=>row.id===focus)||p.id===focus).map(p=>{
+      const send=(action:string,enabled=true)=>void act({action,id:p.id,enabled});
+      const ended=closed(p);
+      return <article key={p.id} className="space-y-3 rounded-2xl bg-white p-4 shadow-[0_3px_18px_#0f172a08]">
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          <strong className="truncate text-sm text-slate-800">{p.author_name}{!p.official&&!p.author_name.endsWith('기사')&&' 기사'}</strong>
+          {p.official&&<span className="text-[#1E60F3]">본사</span>}
+          <span className="shrink-0">{stamp(p.created_at)}{p.updated_at!==p.created_at?' · 수정됨':''}</span>
+          <button aria-label="게시글 메뉴" className="ml-auto p-1" onClick={()=>setMenu(menu===p.id?'':p.id)}><MoreHorizontal size={19}/></button>
+        </div>
+        {menu===p.id&&<div className="flex flex-wrap gap-2 rounded-xl bg-slate-50 p-2 text-xs font-semibold [&>button]:p-2">
+          {p.mine&&<button onClick={()=>{setMessage('');setEditor(p);}}>수정</button>}
+          {(p.mine||hq)&&<button className="text-rose-600" onClick={()=>confirm('댓글과 사진을 포함해 삭제할까요?')&&send('delete')}>삭제</button>}
+          {(p.mine||hq)&&!ended&&<button onClick={()=>confirm('종료 목록으로 옮길까요?')&&send('end')}>상황 종료</button>}
+          {!p.mine&&!hq&&<button onClick={()=>confirm(p.flagged?'신고를 취소할까요?':'본사에 이 글과 댓글의 검토를 요청할까요?')&&send('flag',!p.flagged)}>{p.flagged?'신고 취소':'신고'}</button>}
+          {hq&&!ended&&<button onClick={()=>send('pin',!p.pinned)}>{p.pinned?'고정 해제':'공지 고정'}</button>}
+          {hq&&p.flags>0&&<button onClick={()=>send('resolve')}>신고 처리 완료</button>}
+          {promote&&<button onClick={()=>promote(p)}>현장 지식으로 검토</button>}
+        </div>}
+        <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
+          {p.pinned&&<span className="font-bold text-[#1E60F3]">공지</span>}
+          <button onClick={()=>{reset();setCategory(p.category);}} className="rounded-lg bg-slate-100 px-2 py-1">{p.category}</button>
+          {p.flags>0&&<span className="text-rose-600">신고 {p.flags}</span>}
+          {p.expires&&<span>{ended?'종료됨':stamp(p.expires)+'까지'}</span>}
+          {p.place&&<button onClick={()=>{reset();setFilter('');setCategory('');setQuery(p.place.slice(0,60));}} className="flex max-w-full items-center gap-1 text-left"><MapPin size={13} className="shrink-0"/><span className="truncate">{p.place}</span></button>}
+        </div>
+        {p.title&&<h2 className="break-words font-bold">{p.title}</h2>}
+        <p className="whitespace-pre-wrap break-words text-[15px] leading-6">{p.body}</p>
+        {p.photo&&<img src={api+'?photo=1&id='+p.id+'&v='+encodeURIComponent(p.updated_at)} loading="lazy" alt="현장 사진" className="max-h-96 w-full rounded-xl object-contain"/>}
+        {p.expires&&!ended&&<button aria-pressed={p.confirmed} onClick={()=>send('valid',!p.confirmed)} className={chip+(p.confirmed?selected:plain)}>아직 유효해요 {p.verified}</button>}
+        <div className="flex items-center gap-4 border-t border-slate-100 pt-1 text-[13px] font-medium text-slate-500 [&>button]:flex [&>button]:min-h-10 [&>button]:items-center [&>button]:gap-1.5">
+          <button aria-pressed={p.liked} className={p.liked?'text-[#1E60F3]':''} onClick={()=>send('help',!p.liked)}><ThumbsUp size={16}/>도움돼요 {p.helpful}</button>
+          <button aria-expanded={thread===p.id} onClick={()=>{setReply('');setReplies([]);setThread(thread===p.id?'':p.id);}}><MessageCircle size={16}/>댓글 {p.replies}</button>
+          <button className={'ml-auto '+(p.saved?'text-[#1E60F3]':'')} aria-pressed={p.saved} onClick={()=>send('save',!p.saved)}><Bookmark size={16} fill={p.saved?'currentColor':'none'}/>저장</button>
+        </div>
+        {thread===p.id&&<div className="space-y-3">
+          {replies.map(r=><div className="rounded-xl bg-slate-50 p-3" key={r.id}>
+            <div className="flex gap-2 text-xs text-slate-500"><strong>{r.author_name} {r.official?'본사':r.author_name.endsWith('기사')?'':'기사'}</strong>{stamp(r.created_at)}
+              {(r.mine||hq)&&<button className="ml-auto" onClick={()=>confirm('댓글을 삭제할까요?')&&void act({action:'removeReply',id:p.id,reply:r.id})}>삭제</button>}</div>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm">{r.body}</p>
+          </div>)}
+          <form className="flex gap-2" onSubmit={e=>{e.preventDefault();if(reply.trim())void act({action:'reply',id:p.id,body:reply});}}>
+            <input value={reply} maxLength={500} onChange={e=>setReply(e.target.value)} placeholder="댓글 입력" className="min-w-0 flex-1 rounded-xl bg-slate-50 px-3 py-3 text-sm"/>
+            <button disabled={busy||!reply.trim()} className="p-2 text-sm font-semibold text-[#1E60F3] disabled:text-slate-400">등록</button>
+          </form>
+        </div>}
+      </article>;
+    })}
+    {(offset>0||rows.length>30)&&<div className="flex justify-between text-sm [&>button]:flex [&>button]:p-3 [&>button:disabled]:opacity-30">
+      <button disabled={!offset} onClick={()=>{reset(offset-30);root.current?.scrollIntoView();}}><ChevronLeft size={18}/>이전</button>
+      <button disabled={rows.length<=30} onClick={()=>{reset(offset+30);root.current?.scrollIntoView();}}>다음<ChevronRight size={18}/></button>
+    </div>}
+    {editor!==undefined&&<Composer actor={actor} post={editor||undefined} places={places} close={()=>{setEditor(undefined);setMessage('');}} save={act} busy={busy} message={message}/>}
+  </div>;
+}

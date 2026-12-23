@@ -1,5 +1,7 @@
 'use client';
 
+import { Board } from '@/components/discussion/Board';
+import type { Post } from '@/utils/discussion';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import {
@@ -112,15 +114,16 @@ export const HqFieldKnowledgeView: React.FC<HqFieldKnowledgeViewProps> = ({
   };
 
   // Handle Add New Place click
-  const handleOpenAddNew = () => {
+  const [discussion,setDiscussion]=useState(false);
+  const handleOpenAddNew = (post?:Post) => {
     haptics.mediumTap();
     const newItem: FieldKnowledgeItem = {
       id: `fk-${crypto.randomUUID()}`,
-      title: '',
-      subtitle: '',
-      category: '호텔',
-      categoryBadge: '호텔',
-      description: '',
+      title: (post?.place||post?.title||'').slice(0,160),
+      subtitle: post?.title||'',
+      category: post ? (post.category==='공항 정보'?'공항':'기타') : '호텔',
+      categoryBadge: post ? (post.category==='공항 정보'?'공항':'기타') : '호텔',
+      description: post?.body||'',
       imageUrl: '/images/icons/knowledge/icon_knowledge.png',
       photos: [],
       guide: emptyFieldKnowledgeGuide(),
@@ -274,10 +277,15 @@ export const HqFieldKnowledgeView: React.FC<HqFieldKnowledgeViewProps> = ({
   }
 
   // =========================================================================
+  if(discussion)return <div className="mx-auto max-w-2xl">
+    <HqButton variant="secondary" size="sm" onClick={()=>setDiscussion(false)}>현장 지식으로 돌아가기</HqButton>
+    <Board promote={post=>{setDiscussion(false);handleOpenAddNew(post);}}/>
+  </div>;
   // VIEW: LIST SCREEN (Reference 1 PC Card Grid)
   // =========================================================================
   return (
     <div className="space-y-4 max-w-6xl mx-auto">
+      <HqButton variant="secondary" size="sm" onClick={()=>setDiscussion(true)}>기사 토론 관리</HqButton>
       {/* Top Header & Search Bar (Reference 1) */}
       <HqCard className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center sm:p-5">
         <div className="flex items-center gap-3">
@@ -324,7 +332,7 @@ export const HqFieldKnowledgeView: React.FC<HqFieldKnowledgeViewProps> = ({
             기존 데이터 가져오기
           </HqButton>
           <HqButton variant="primary" size="sm"
-            disabled={knowledgeLoading||Boolean(knowledgeError)} onClick={handleOpenAddNew}>
+            disabled={knowledgeLoading||Boolean(knowledgeError)} onClick={()=>handleOpenAddNew()}>
             <Plus className="size-4"/> 새 지식 등록
           </HqButton>
         </div>

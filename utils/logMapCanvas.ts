@@ -38,7 +38,7 @@ function tile(z:number,x:number,y:number,signal:AbortSignal){
 }
 
 const width=400,height=304;
-function project({lat,lng}:Point){
+export function project({lat,lng}:Point){
   return {x:(lng+180)/360,y:(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2};
 }
 

@@ -12,6 +12,7 @@ const revoked=new Set(),sessions=new Map(),refreshes=new Map(),attempts=new Map(
 const vehicleId='a0000000-0000-4000-8000-000000000009';
 let personalRoute;
 let failExpenseQuery=false;
+let boardPost,boardReplies=[];
 let storedReceipt,expenseRow,subscription,driverTrip, draftRow, draftWrites=0;
 const fixtureDriver={id:driverId,driver_name:'격리 테스트 기사',vehicle_no:'테스트호차',car_number:'테스트번호',driver_meta:{status:'active'}};
 function issue(role,oldSession,ttl=3600){
@@ -84,6 +85,32 @@ const provider=createServer(async(req,res)=>{
  }
  const matches=row=>row && [...url.searchParams].every(([key,value])=>
    value.startsWith('eq.') ? String(row[key])===value.slice(3) : value!=='is.null' || row[key]==null);
+ if(url.pathname==='/rest/v1/rpc/discussion_today'){
+  assert.equal(body.p_actor,driverId);
+  assert.equal(body.p_org,'vip_limousine_korea');
+  assert.ok(body.p_data.places.every(p=>Object.keys(p).every(k=>['name','lat','lng'].includes(k))));
+  return json(200,boardPost?[{...boardPost,mine:true}]:[]);
+ }
+ if(url.pathname==='/rest/v1/rpc/discussion_board'){
+  const {p_org,p_actor,p_name,p_action,p_data:d,p_hq}=body;
+  assert.equal(p_org,'vip_limousine_korea');
+  if(!p_hq)assert.equal(p_actor,driverId);
+  if(p_action==='list')return json(200,boardPost?[{...boardPost,mine:p_actor===driverId}]:[]);
+  if(p_action==='comments')return json(200,boardReplies);
+  if(p_action==='create'){
+   assert.equal(d.passenger,undefined);assert.equal(d.author_name,undefined);
+   boardPost={...d,id:randomUUID(),author_name:p_name,created_at:new Date().toISOString(),
+     updated_at:new Date().toISOString(),helpful:0,replies:0,photo:!!d.photo};
+  }
+  if(p_action==='reply'){
+   boardReplies.push({id:randomUUID(),created_at:new Date().toISOString(),author_name:p_name,body:d.body,mine:true});
+   boardPost.replies++;
+  }
+  if(p_action==='help'){boardPost.liked=d.enabled;boardPost.helpful=Number(d.enabled);}
+  if(p_action==='save')boardPost.saved=d.enabled;
+  if(p_action==='delete')boardPost=undefined;
+  return json(200,{ok:true});
+ }
  if(url.pathname==='/rest/v1/driver_routes'){
   if(req.method==='POST'){
    assert.equal(body.driver_id,driverId);
@@ -296,6 +323,25 @@ try{
  assert.equal((await removeRoute(libraryItem.id)).status,200);
  assert.deepEqual(await readRoutes(),[]);
  console.log('PASS private driver routes: identity, location-only data, duplicate names and scoped deletion');
+ const discussionPath='/api/discussion';
+ const writeBoard=(fields,origin=base)=>post(discussionPath,{actor:driverId,...fields},driverCookie,{origin});
+ const draftPost={action:'create',title:'주차',category:'주차 정보',hours:0,body:'지하 2층',place:'호텔',
+  passenger:'not sent',author_name:'spoofed',p_org:'spoofed',lat:37.51321,lng:127.241231};
+ assert.equal((await fetch(base+discussionPath)).status,403);
+ assert.equal((await writeBoard(draftPost,'https://other.invalid')).status,403);
+ assert.equal((await writeBoard({...draftPost,actor:randomUUID()})).status,403);
+ assert.equal((await writeBoard({...draftPost,body:'  '})).status,400);
+ assert.equal((await writeBoard({...draftPost,photo:'data:image/jpeg;base64,AAAA'})).status,400);
+ assert.equal((await writeBoard({action:'polish',body:'테스트'})).status,400);
+ assert.equal((await writeBoard({action:'polish',body:'테스트',consent:true})).status,503);
+ assert.equal((await writeBoard(draftPost)).status,200);
+ assert.equal(boardPost.author_name,fixtureDriver.driver_name);
+ assert.equal(boardPost.lat,37.513);
+ assert.equal((await writeBoard({action:'pin',id:boardPost.id})).status,403);
+ const boardHq=await fetch(base+discussionPath,{headers:{cookie}});
+ assert.equal((await boardHq.json()).data[0].body,'지하 2층');
+ await writeBoard({action:'delete',id:boardPost.id});
+ console.log('PASS discussion role, tenant, origin, author, privacy and HQ readback');
  const phase={driverId,scheduleId:saved.id,version:saved.version,status:'arrived_pickup',from:'ready',queuedAt:Date.now()-120000,superseded:true};
  const phaseId=randomUUID();
  const changePhase=(payload,session=driverCookie,key=phaseId)=>post('/api/schedules/operation-status',payload,session,
@@ -423,6 +469,7 @@ try{
  assert.equal((await fetch(base+'/api/driver',{headers:{cookie:driverCookie}})).status,401);
  assert.equal((await fetch(base+'/api/auth/session',{headers:{cookie:driverCookie}})).status,401);
  const deviceCookie='cockpit_session=cockpit_d1.'+deviceSecret;
+ assert.equal((await fetch(base+discussionPath,{headers:{cookie:deviceCookie}})).status,403);
  assert.equal((await monthly(deviceCookie)).status,403);
  await assertPageRedirect('/',deviceCookie,'/driver/reports');
  assert.equal((await fetch(base+'/driver/reports',{headers:{cookie:deviceCookie}})).status,200);

@@ -1,22 +1,25 @@
 'use client';
 
-import { CalendarDays, House, NotebookPen } from 'lucide-react';
+import { CalendarDays, House, MessagesSquare, NotebookPen } from 'lucide-react';
 
-export type DriverTab = 'drive' | 'schedule' | 'log';
+export type DriverTab = 'drive' | 'schedule' | 'log' | 'discussion';
 
 export function DriverBottomNav({
   activeTab,
   onSelect,
   isHidden = false,
+  unread=false,
 }: {
   activeTab: DriverTab;
   onSelect: (tab: DriverTab) => void;
   isHidden?: boolean;
+  unread?:boolean;
 }) {
   const tabs = [
     { id: 'drive' as const, label: '홈', icon: House },
     { id: 'schedule' as const, label: '스케줄', icon: CalendarDays },
     { id: 'log' as const, label: '운행일지', icon: NotebookPen },
+    { id: 'discussion' as const, label: '토론', icon: MessagesSquare },
   ];
 
   const renderActiveFilledIcon = (id: DriverTab) => {
@@ -49,6 +52,7 @@ export function DriverBottomNav({
       );
     }
 
+    if(id==='discussion')return <MessagesSquare className="h-7 w-7" fill="#1E60F3" color="#1E60F3" aria-hidden="true"/>;
     // id === 'log' (NotebookPen filled)
     return (
       <svg viewBox="0 0 24 24" className="h-7 w-7" aria-hidden="true">
@@ -78,7 +82,7 @@ export function DriverBottomNav({
         isHidden ? 'translate-y-full pointer-events-none' : 'translate-y-0'
       }`}
     >
-      <div className="grid grid-cols-3">
+      <div className="grid grid-cols-4">
         {tabs.map(({ id, label, icon: Icon }) => {
           const active = id === activeTab;
           return (
@@ -96,7 +100,8 @@ export function DriverBottomNav({
               ) : (
                 <Icon className="h-7 w-7" strokeWidth={1.7} aria-hidden="true" />
               )}
-              <span className="text-xs leading-5">{label}</span>
+              <span className="relative text-xs leading-5">{label}
+                {id==='discussion'&&unread&&!active&&<span aria-label="새 현장 정보" className="absolute -right-2 top-0 size-1.5 rounded-full bg-[#1E60F3]"/>}</span>
             </button>
           );
         })}

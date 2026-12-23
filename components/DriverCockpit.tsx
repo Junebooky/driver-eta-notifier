@@ -35,6 +35,9 @@ import { matchFieldKnowledgeForPlace } from '@/utils/driverConvenience';
 import { BookOpen, ChevronRight } from 'lucide-react';
 import { getFieldTipsCount } from '@/utils/fieldTipData';
 import { ScheduleTab } from '@/components/ScheduleTab';
+import { Board } from './discussion/Board';
+import { TodayNotice } from './discussion/TodayNotice';
+import { tripPlaces } from '@/utils/discussion';
 import { DriverBottomNav, type DriverTab } from '@/components/DriverBottomNav';
 import { ScheduleItem, scheduleToPresets } from '@/data/ferrariSchedules';
 import { PredictionResult } from '@/app/api/route/prediction/route';
@@ -792,7 +795,7 @@ export default function DriverCockpit() {
   }, [isLoaded, activeTab, isAddModalOpen, isLocationSearchOpen, refreshDriverEvents]);
   useEffect(()=>{
     const driver=profile.driverId;
-    if(!driver || activeTab!=='drive')return;
+    if(!driver || (activeTab!=='drive' && activeTab!=='discussion'))return;
     let active=true,seq=0;
     const refresh=async()=>{
       if(document.hidden)return;
@@ -829,8 +832,11 @@ export default function DriverCockpit() {
       window.removeEventListener('vip_hq_schedules_updated',refresh);
     };
   },[activeTab,profile.driverId]);
+  const [unread,setUnread]=useState(false);
+  const [discussionFilter,setDiscussionFilter]=useState('');
   const selectDriverTab = (tab: DriverTab) => {
     haptics.lightTap();
+    if(tab!=='discussion')setDiscussionFilter('');else setUnread(false);
     if (tab === 'log') {
       setHasOpenedDrivingLog(true);
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -847,6 +853,7 @@ export default function DriverCockpit() {
     let cancelled=false;
     async function openNotice(){
       const hash=window.location.hash;
+      if(hash==='#discussion'){history.replaceState(history.state,'',location.pathname+location.search);selectDriverTab('discussion');return;}
       if(hash.startsWith('#pickup?booking=')){selectDriverTab('schedule');return;}
       if(hash!=='#schedule' && !hash.startsWith('#log?'))return;
       history.replaceState(history.state,'',location.pathname+location.search);
@@ -1805,6 +1812,8 @@ export default function DriverCockpit() {
                 {todayTrips[0] && <span className="mt-1 block truncate text-sm text-slate-500">{todayTrips[0].pickup_time} · {todayTrips[0].customer_name} · {todayTrips[0].vehicle_plate}</span>}
               </span><span className="shrink-0 text-sm font-medium text-[#1E60F3]">일정 관리</span>
             </button>
+            {profile.driverId && <TodayNotice notify={setUnread} key={profile.driverId} driver={profile.driverId} places={tripPlaces(todayTrips)}
+              open={filter=>{setDiscussionFilter(filter);selectDriverTab('discussion');}}/>}
             {/* 1. Origin / Destination Separate Selection & Bidirectional Swap (⇄) UX + Top 4 Quick Utility Bar */}
             <OriginDestinationSelector
               origin={origin}
@@ -1982,6 +1991,8 @@ export default function DriverCockpit() {
               }}
             />
           </div>
+        ) : activeTab === 'discussion' ? (
+          <Board key={profile.driverId} driver={profile.driverId} places={tripPlaces(todayTrips)} initialFilter={discussionFilter}/>
         ) : activeTab === 'schedule' ? (
           <div className="flex-1 p-3.5 animate-fade-in">
             <ScheduleTab
@@ -2015,7 +2026,7 @@ export default function DriverCockpit() {
             onOpenLocationSearch={() => { setIsSelectingForSchedule(true); setIsLocationSearchOpen(true); }}
             selectedLocationFromMap={selectedLocationForSchedule} />
         </div>}
-        <DriverBottomNav activeTab={activeTab} onSelect={selectDriverTab} isHidden={isBarsHidden} />
+        <DriverBottomNav unread={unread} activeTab={activeTab} onSelect={selectDriverTab} isHidden={activeTab!=='discussion' && isBarsHidden} />
       </div>
 
 
