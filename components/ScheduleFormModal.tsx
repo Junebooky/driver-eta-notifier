@@ -2,6 +2,8 @@
 
 import { repeatDates, shiftDay } from '@/utils/scheduleRepeat';
 import { driverStops, validDriverStop, maxDriverStops } from '@/utils/driverWaypoints';
+import { RouteLibrary } from './driver/RouteLibrary';
+import { cleanPoints, routePackage } from '@/utils/savedRoutes';
 import { DriverStops } from './driver/DriverStops';
 import React, { useState, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -279,6 +281,14 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
 
   if (!isOpen || !mounted) return null;
 
+  const points=cleanPoints([origin,...stops,destination]);
+  const applyRoute=(pack:NonNullable<LocationPreset['packageData']>)=>{
+    setOrigin({...pack.origin,address:pack.origin.address || '',presetId:pack.origin.id});
+    setDestination({...pack.destination,address:pack.destination.address || '',presetId:pack.destination.id});
+    setStops(pack.waypoints);
+    setFormErrors(prev=>({...prev,origin:false,destination:false}));
+    setSaveError('');
+  };
   const dates = repeatDates(pickupDate, endDate, existing?.id ? 0 : step, count);
   // Form Submit Handler
   const handleSubmit = async (e: React.FormEvent) => {
@@ -479,10 +489,14 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
 
           {/* 2. 픽업 경로 (출발지 → 도착지) */}
           <div>
-            <span className="block text-xs sm:text-[13px] font-extrabold text-[#0F172A] mb-1.5">
-              운행 경로
-            </span>
-
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+              <span className="text-xs font-bold text-slate-800">운행 경로</span>
+              <div className="flex items-center gap-2">
+                {points && <button type="button" className="min-h-9 px-1 text-xs font-semibold text-slate-600"
+                  onClick={()=>applyRoute(routePackage(points,true))}>경로 뒤집기</button>}
+                {driverId && <RouteLibrary driverId={driverId} current={points} presets={activePresets} apply={applyRoute}/>}
+              </div>
+            </div>
             <div className="space-y-2.5">
               {/* Origin Card */}
               <div
@@ -721,7 +735,12 @@ export const ScheduleFormModal: React.FC<ScheduleFormModalProps> = ({
           homeLocation={homeLocation}
           currentSelectedId={typeof searchModalTarget==='number' ? stops[searchModalTarget]?.id : searchModalTarget === 'origin' ? origin?.presetId : destination?.presetId}
           onSelectLocation={(loc: SelectedLocationData) => {
-            if (typeof searchModalTarget === 'number') {
+            if(loc.packageData || loc.isPackage){
+              const pack=loc.packageData;
+              const route=pack && Array.isArray(pack.waypoints) && cleanPoints([pack.origin,...pack.waypoints,pack.destination]);
+              if(route)applyRoute(routePackage(route));
+              else setSaveError('경로 정보가 불완전합니다. 내 경로에서 다시 선택해 주세요.');
+            } else if (typeof searchModalTarget === 'number') {
               const next=[...stops];
               next[searchModalTarget]={
                 id:loc.id || crypto.randomUUID(), name:loc.name || loc.shortName,

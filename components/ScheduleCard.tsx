@@ -1,5 +1,7 @@
 'use client';
 
+import { RouteLibrary } from './driver/RouteLibrary';
+import { schedulePoints } from '@/utils/savedRoutes';
 import { stage, sendWrite } from '@/utils/driverOutbox';
 import { transitions, type Phase } from '@/utils/driverOperations';
 import React from 'react';
@@ -133,6 +135,7 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
     !((item.origin_lat === 37.5042 && item.origin_lng === 127.0425) ||
       (item.destination_lat === 37.4495 && item.destination_lng === 126.4512));
 
+  const routePoints=onCopy && item.driver_id ? schedulePoints(item) : null;
   const isCancelled = item.dispatch_status === 'cancelled' || item.status === 'cancelled';
   const isStaleAck = Boolean(
     !isCancelled &&
@@ -170,6 +173,7 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
           {item.place_verified === false && <span className="inline-flex items-center gap-1 rounded-[9px] bg-[#FCF4E9] px-2 py-1 text-[#9A6B30]"><AlertTriangle className="h-3 w-3" />관리자 위치 확인 필요</span>}
         </div>
         {onOpenLog && !isCancelled && <button type="button" onClick={()=>onOpenLog(item)} className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">운행일지</button>}
+        {routePoints && item.driver_id && !isCancelled && <RouteLibrary driverId={item.driver_id} current={routePoints}/>}
         {onCopy && !isCancelled && (
           <button type="button" onClick={onCopy} aria-label="일정 복사"
             className="inline-flex items-center gap-1.5 rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">

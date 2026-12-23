@@ -10,6 +10,7 @@ const driverId='a0000000-0000-4000-8000-000000000001';
 const deviceSecret=randomBytes(32).toString('base64url'),deviceHash=createHash('sha256').update(deviceSecret).digest('hex');let deviceRevoked=false;
 const revoked=new Set(),sessions=new Map(),refreshes=new Map(),attempts=new Map();
 const vehicleId='a0000000-0000-4000-8000-000000000009';
+let personalRoute;
 let failExpenseQuery=false;
 let storedReceipt,expenseRow,subscription,driverTrip, draftRow, draftWrites=0;
 const fixtureDriver={id:driverId,driver_name:'격리 테스트 기사',vehicle_no:'테스트호차',car_number:'테스트번호',driver_meta:{status:'active'}};
@@ -83,6 +84,24 @@ const provider=createServer(async(req,res)=>{
  }
  const matches=row=>row && [...url.searchParams].every(([key,value])=>
    value.startsWith('eq.') ? String(row[key])===value.slice(3) : value!=='is.null' || row[key]==null);
+ if(url.pathname==='/rest/v1/driver_routes'){
+  if(req.method==='POST'){
+   assert.equal(body.driver_id,driverId);
+   assert.equal(body.organization_id,'vip_limousine_korea');
+   if(personalRoute?.name===body.name)return json(409,{code:'23505'});
+   personalRoute={id:randomUUID(),name:body.name,points:body.points};
+   return json(201,personalRoute);
+  }
+  assert.equal(url.searchParams.get('driver_id'),'eq.'+driverId);
+  assert.equal(url.searchParams.get('organization_id'),'eq.vip_limousine_korea');
+  if(req.method==='DELETE'){
+   if(!personalRoute || url.searchParams.get('id')!=='eq.'+personalRoute.id)return json(200,[]);
+   const {id}=personalRoute;
+   personalRoute=undefined;
+   return json(200,[{id}]);
+  }
+  return json(200,personalRoute?[personalRoute]:[]);
+ }
  if(url.pathname==='/rest/v1/driving_logs'){
   if(req.method==='GET')return json(200,matches(draftRow)?[draftRow]:[]);
   if(req.method==='PATCH'){
@@ -260,6 +279,23 @@ try{
   assert.equal(view.isAcknowledged,true);
  }
  console.log('PASS driver-created trip visible to owner and HQ');
+ const pathRoutes='/api/driver/routes';
+ const saveRoute=(body,session=driverCookie)=>post(pathRoutes,body,session,{origin:base});
+ const input={driverId,name:'행사 경로',points:waypoints.map(p=>({...p,notes:'private'}))};
+ assert.equal((await saveRoute(input,cookie)).status,403);
+ assert.equal((await saveRoute({...input,driverId:randomUUID()})).status,403);
+ assert.equal((await saveRoute({...input,points:[null]})).status,400);
+ const created=await saveRoute(input);
+ assert.equal(created.status,200,await created.clone().text());
+ assert.equal((await saveRoute(input)).status,409);
+ const readRoutes=async()=> (await (await fetch(base+pathRoutes,{headers:{cookie:driverCookie}})).json()).routes;
+ const [libraryItem]=await readRoutes();
+ assert.deepEqual(libraryItem.points,waypoints);
+ const removeRoute=id=>fetch(base+pathRoutes,{method:'DELETE',headers:{cookie:driverCookie,origin:base,'content-type':'application/json'},body:JSON.stringify({id,driverId})});
+ assert.equal((await removeRoute(randomUUID())).status,404);
+ assert.equal((await removeRoute(libraryItem.id)).status,200);
+ assert.deepEqual(await readRoutes(),[]);
+ console.log('PASS private driver routes: identity, location-only data, duplicate names and scoped deletion');
  const phase={driverId,scheduleId:saved.id,version:saved.version,status:'arrived_pickup',from:'ready',queuedAt:Date.now()-120000,superseded:true};
  const phaseId=randomUUID();
  const changePhase=(payload,session=driverCookie,key=phaseId)=>post('/api/schedules/operation-status',payload,session,
