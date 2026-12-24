@@ -5,7 +5,7 @@ import {located} from './logMap';
 export const categories=['실시간','장소 정보','주차 정보','차량 정보','공항 정보','기사 쉼터','자유토론'];
 export type Place={name:string;lat?:number;lng?:number};
 type Entry={id:string;author_name:string;official:boolean;mine:boolean;created_at:string;body:string};
-export type Reply=Entry & {portrait?:string;version?:string;unread?:boolean};
+export type Reply=Entry & {photo?:boolean;portrait?:string;version?:string;unread?:boolean};
 export const replyCount=(counts:Record<string,number>|null)=>Object.values(counts||{}).reduce((n,v)=>n+v,0);
 export type Post=Entry & {title:string;category:string;place:string;lat?:number;lng?:number;
   updated_at:string;photo:boolean;pinned:boolean;expires?:string;helpful:number;liked:boolean;

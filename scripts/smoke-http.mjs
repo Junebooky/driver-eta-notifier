@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createHmac, createHash, randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -14,6 +15,7 @@ let personalRoute;
 let failExpenseQuery=false;
 const portraitVersion=randomUUID();
 let boardPost,boardReplies=[];
+const commentPhotos=new Map();
 let storedReceipt,expenseRow,subscription,driverTrip, draftRow, draftWrites=0;
 const fixtureDriver={id:driverId,driver_name:'격리 테스트 기사',vehicle_no:'테스트호차',car_number:'테스트번호',driver_meta:{status:'active'}};
 function issue(role,oldSession,ttl=3600){
@@ -86,6 +88,11 @@ const provider=createServer(async(req,res)=>{
  }
  const matches=row=>row && [...url.searchParams].every(([key,value])=>
    value.startsWith('eq.') ? String(row[key])===value.slice(3) : value!=='is.null' || row[key]==null);
+ if(url.pathname==='/rest/v1/discussion_comments'){
+  assert.equal(url.searchParams.get('org'),'eq.vip_limousine_korea');
+  const bytes=commentPhotos.get(url.searchParams.get('id').slice(3));
+  return json(200,bytes?[{photo:'\\x'+bytes.toString('hex')}]:[]);
+ }
  if(url.pathname==='/rest/v1/rpc/discussion_today'){
   assert.equal(body.p_actor,driverId);
   assert.equal(body.p_org,'vip_limousine_korea');
@@ -109,7 +116,8 @@ const provider=createServer(async(req,res)=>{
   const count=boardReplies.filter(r=>r.unread).length;
   return json(200,count&&p_actor===driverId?{[boardPost.id]:count}:{});
  }
- if(url.pathname==='/rest/v1/rpc/discussion_board'){
+ if(url.pathname==='/rest/v1/rpc/discussion_board'||url.pathname==='/rest/v1/rpc/discussion_photo_reply'){
+  if(body.p_action==='reply'&&body.p_data.photo)assert.equal(url.pathname,'/rest/v1/rpc/discussion_photo_reply');
   const {p_org,p_actor,p_name,p_action,p_data:d,p_hq}=body;
   assert.equal(p_org,'vip_limousine_korea');
   if(!p_hq)assert.equal(p_actor,driverId);
@@ -120,7 +128,9 @@ const provider=createServer(async(req,res)=>{
      updated_at:new Date().toISOString(),helpful:0,replies:0,photo:!!d.photo};
   }
   if(p_action==='reply'){
-   boardReplies.push({id:randomUUID(),created_at:new Date().toISOString(),author_name:p_name,body:d.body,mine:true});
+   const id=randomUUID();
+   if(d.photo)commentPhotos.set(id,Buffer.from(d.photo,'base64'));
+   boardReplies.push({id,photo:!!d.photo,created_at:new Date().toISOString(),author_name:p_name,body:d.body,mine:true});
    boardPost.replies++;
   }
   if(p_action==='help'){boardPost.liked=d.enabled;boardPost.helpful=Number(d.enabled);}
@@ -377,6 +387,20 @@ try{
  const read={action:'seen',id:boardPost.id,ids:[incoming.id]};
  assert.equal((await writeBoard({...read,ids:['invalid']})).status,400);
  assert.deepEqual((await (await writeBoard(read)).json()).unread,{});
+ const photoReply={action:'reply',id:boardPost.id,body:''};
+ assert.equal((await writeBoard(photoReply)).status,400);
+ assert.equal((await writeBoard({...photoReply,photo:'data:image/jpeg;base64,AAAA'})).status,400);
+ const jpeg=await sharp({create:{width:16,height:12,channels:3,background:'white'}}).withMetadata().jpeg().toBuffer();
+ assert.equal((await writeBoard({...photoReply,photo:'data:image/jpeg;base64,'+jpeg.toString('base64')})).status,200);
+ const attached=(await (await boardGet('id='+boardPost.id)).json()).data.at(-1);
+ assert.equal(attached.photo,true);
+ const link='replyPhoto=1&id='+attached.id;
+ assert.equal((await fetch(base+discussionPath+'?'+link)).status,403);
+ const imageReply=await boardGet(link);
+ assert.equal(imageReply.headers.get('content-type'),'image/jpeg');
+ assert.match(imageReply.headers.get('cache-control'),/no-store/);
+ assert.equal((await sharp(Buffer.from(await imageReply.arrayBuffer())).metadata()).exif,undefined);
+ assert.equal((await boardGet('replyPhoto=1&id='+randomUUID())).status,404);
  await writeBoard({action:'delete',id:boardPost.id});
  console.log('PASS discussion role, tenant, origin, author, privacy and HQ readback');
  const phase={driverId,scheduleId:saved.id,version:saved.version,status:'arrived_pickup',from:'ready',queuedAt:Date.now()-120000,superseded:true};

@@ -60,8 +60,8 @@ async function handle(req:Request){
               'Content-Type':'image/webp','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'}});
           }catch{return missing();}
         }
-        if(query.has('photo')){
-          const r=await supabaseAdmin.from('discussions').select('photo').eq('org',s.org).eq('id',id).maybeSingle();
+        if(query.has('photo')||query.has('replyPhoto')){
+          const r=await supabaseAdmin.from(query.has('replyPhoto')?'discussion_comments':'discussions').select('photo').eq('org',s.org).eq('id',id).maybeSingle();
           if(!r.data?.photo)return fail('사진이 없습니다.',404);
           return new Response(new Uint8Array(Buffer.from(r.data.photo.slice(2),'hex')),{headers:{
             'Content-Type':'image/jpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'}});
@@ -133,7 +133,8 @@ async function handle(req:Request){
       }
       if(['create','edit','reply'].includes(action)){
         data.body=clean(input.body,action==='reply'?500:1500);
-        if(!data.body)return fail('내용을 입력해 주세요.');
+        if(action==='reply'&&input.photo!=null)data.photo=await photo(input.photo);
+        if(!data.body&&!data.photo)return fail('내용을 입력해 주세요.');
       }
       if(action==='create'||action==='edit'){
         data.title=clean(input.title,80);
@@ -153,7 +154,7 @@ async function handle(req:Request){
   }catch{return fail('입력 길이나 사진 형식을 확인해 주세요.');}
   const [result,counts]=await Promise.all([
     action==='comments'?replies('comments',data):
-    data.filter==='inbox'?replies('inbox',data):supabaseAdmin.rpc('discussion_board',{
+    data.filter==='inbox'?replies('inbox',data):supabaseAdmin.rpc(action==='reply'&&data.photo?'discussion_photo_reply':'discussion_board',{
     p_org:s.org,p_actor:actor,p_name:hq?s.displayName||'본사 관리자':s.driverName||'기사',p_hq:hq,p_action:action,p_data:data,
   }),action==='list'?replies('counts'):null]);
   if(result.error?.code==='42501')return fail('권한이 없습니다.',403);

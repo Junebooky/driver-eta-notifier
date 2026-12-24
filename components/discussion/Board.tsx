@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {Bookmark,ChevronLeft,ChevronRight,MapPin,MessageCircle,MoreHorizontal,PenLine,RefreshCw,Search,ThumbsUp} from 'lucide-react';
 import {tipCategories,isDestinationTip,replyCount,categories,closed,relevant,type Place,type Post,type Reply} from '@/utils/discussion';
+import {ReplyForm,ReplyPhoto} from './ReplyPhoto';
 import {Composer} from './Composer';
 import {PlaceMap} from './PlaceMap';
 
@@ -48,7 +49,6 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
   const [counts,setCounts]=useState<Record<string,number>>({});
   const sequence=useRef(0);
   const total=replyCount(counts);
-  const [reply,setReply]=useState('');
   const [focus,setFocus]=useState('');
   const root=useRef<HTMLDivElement>(null);
   const lock=useRef(false);
@@ -118,10 +118,10 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
     return ()=>{live=false;observer.disconnect();clearTimeout(timer);};
   },[thread,actor,replies,editor]);
   function reset(page=0){
-    setMenu('');setThread('');setReplies([]);setReply('');setFocus('');setOffset(page);
+    setMenu('');setThread('');setReplies([]);setFocus('');setOffset(page);
     setMessage('');
   }
-  async function act(data:Record<string,unknown>){
+  async function act(data:Record<string,unknown>,onSaved?:()=>void){
     if(lock.current||!actor)return;
     lock.current=true;setBusy(true);setMessage('');
     try{
@@ -130,10 +130,9 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
       if(data.action==='create'){
         setCategory('');setQuery('');setFilter('');reset();root.current?.scrollIntoView({block:'start'});
       }
-      if(data.action==='reply')setReply('');
       if(data.action==='delete'||data.action==='end')reset();
       if(data.action==='flag'&&data.enabled)setMessage('본사에 검토를 요청했습니다.');
-      setEditor(undefined);refresh();
+      setEditor(undefined);refresh();onSaved?.();
     }catch(e){setMessage(problem(e));}
     finally{lock.current=false;setBusy(false);}
   }
@@ -191,7 +190,7 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
         {p.expires&&!ended&&<button aria-pressed={p.confirmed} onClick={()=>send('valid',!p.confirmed)} className={chip+(p.confirmed?selected:plain)}>아직 유효해요 {p.verified}</button>}
         <div className="flex items-center gap-4 border-t border-slate-100 pt-1 text-[13px] font-medium text-slate-500 [&>button]:flex [&>button]:min-h-10 [&>button]:items-center [&>button]:gap-1.5">
           <button aria-pressed={p.liked} className={p.liked?'text-[#1E60F3]':''} onClick={()=>send('help',!p.liked)}><ThumbsUp size={16}/>도움돼요 {p.helpful}</button>
-          <button aria-expanded={thread===p.id} onClick={()=>{setReply('');setReplies([]);setThread(thread===p.id?'':p.id);}}><MessageCircle size={16}/>댓글 {p.replies}{!!counts[p.id]&&<span className="text-[#1E60F3]">새 댓글 {counts[p.id]}</span>}</button>
+          <button aria-expanded={thread===p.id} onClick={()=>{setReplies([]);setThread(thread===p.id?'':p.id);}}><MessageCircle size={16}/>댓글 {p.replies}{!!counts[p.id]&&<span className="text-[#1E60F3]">새 댓글 {counts[p.id]}</span>}</button>
           <button className={'ml-auto '+(p.saved?'text-[#1E60F3]':'')} aria-pressed={p.saved} onClick={()=>send('save',!p.saved)}><Bookmark size={16} fill={p.saved?'currentColor':'none'}/>저장</button>
         </div>
         {thread===p.id&&<div className="space-y-3">
@@ -200,12 +199,14 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
             <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500"><strong className="text-slate-700">{r.author_name} {r.official?'본사':r.author_name.endsWith('기사')?'':'기사'}</strong>{stamp(r.created_at)}{r.unread&&<span className="text-[#1E60F3]">새 댓글</span>}
               {(r.mine||hq)&&<button className="ml-auto" onClick={()=>confirm('댓글을 삭제할까요?')&&void act({action:'removeReply',id:p.id,reply:r.id})}>삭제</button>}</div>
-            <p className="mt-1 whitespace-pre-wrap break-words text-sm">{r.body}</p></div>
+            {r.body&&<p className="mt-1 whitespace-pre-wrap break-words text-sm">{r.body}</p>}
+            {r.photo&&<ReplyPhoto id={r.id}/>}</div>
           </div>)}
-          <form className="flex gap-2" onSubmit={e=>{e.preventDefault();if(reply.trim())void act({action:'reply',id:p.id,body:reply});}}>
-            <input value={reply} maxLength={500} onChange={e=>setReply(e.target.value)} placeholder="댓글 입력" className="min-w-0 flex-1 rounded-xl bg-slate-50 px-3 py-3 text-sm"/>
-            <button disabled={busy||!reply.trim()} className="p-2 text-sm font-semibold text-[#1E60F3] disabled:text-slate-400">등록</button>
-          </form>
+          <ReplyForm key={p.id} busy={busy} send={async(body,photo)=>{
+            let saved=false;
+            await act({action:'reply',id:p.id,body,photo},()=>{saved=true;});
+            return saved;
+          }}/>
         </div>}
       </article>;
     })}

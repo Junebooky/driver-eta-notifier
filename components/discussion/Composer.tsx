@@ -4,7 +4,7 @@ import {DraftTools} from './DraftTools';
 import {Camera, MapPin, X} from 'lucide-react';
 import {categories,type Place,type Post} from '@/utils/discussion';
 import {searchTmapPoisClient} from '@/lib/places/tmapSearchEngine';
-import {compressImageFileToDataUrl} from '@/utils/driverConvenience';
+import {preparePhoto} from './ReplyPhoto';
 
 const shortcuts=['진입 통제','차량 정체','주차 가능','주차 불가','픽업 위치'];
 const input='w-full rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-800 outline-[#1E60F3]';
@@ -81,10 +81,7 @@ export function Composer({actor,post,target,places,close,save,busy,message}:{
             const file=e.target.files?.[0];if(!file)return;
             e.target.value='';setProcessing(true);setError('');
             try{
-              if(file.size>12*1024*1024)throw Error();
-              const image=await compressImageFileToDataUrl(file,1280,.8);
-              if(!image.startsWith('data:image/jpeg;base64,')||image.length>2300000)throw Error();
-              setPhoto(image);
+              setPhoto(await preparePhoto(file));
             }catch{setError('12MB 이하 JPG, PNG, WebP 사진을 선택해 주세요.');}finally{setProcessing(false);}
           }}/>
         </label>}
