@@ -45,6 +45,8 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
   const [editor,setEditor]=useState<Post|null|undefined>();
   const [menu,setMenu]=useState('');
   const [thread,setThread]=useState('');
+  const pendingJump=useRef('');
+  const replyBox=useRef<HTMLDivElement>(null);
   const [replies,setReplies]=useState<Reply[]>([]);
   const [counts,setCounts]=useState<Record<string,number>>({});
   const sequence=useRef(0);
@@ -87,10 +89,20 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
   useEffect(()=>{
     if(!thread)return;
     let live=true;
-    void request('?id='+thread).then(r=>{if(live&&r.actor===actor)setReplies(r.data);})
+    void request('?id='+thread).then(r=>{
+      if(!live||r.actor!==actor)return;
+      if(!r.data.length)pendingJump.current='';
+      setReplies(r.data);
+    })
       .catch(e=>{if(live)setMessage(problem(e));});
     return ()=>{live=false;};
   },[thread,revision,actor]);
+  // Jump once on explicit open. Polls and read receipts must preserve scroll position.
+  useEffect(()=>{
+    if(!thread||pendingJump.current!==thread||!replies.length)return;
+    pendingJump.current='';
+    root.current?.querySelector<HTMLElement>('[data-unread]')?.scrollIntoView({block:'center'});
+  },[thread,replies]);
   useEffect(()=>{
     if(!thread||!actor||editor!==undefined)return;
     let live=true;
@@ -118,7 +130,7 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
     return ()=>{live=false;observer.disconnect();clearTimeout(timer);};
   },[thread,actor,replies,editor]);
   function reset(page=0){
-    setMenu('');setThread('');setReplies([]);setFocus('');setOffset(page);
+    pendingJump.current='';setMenu('');setThread('');setReplies([]);setFocus('');setOffset(page);
     setMessage('');
   }
   async function act(data:Record<string,unknown>,onSaved?:()=>void){
@@ -136,6 +148,7 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
     }catch(e){setMessage(problem(e));}
     finally{lock.current=false;setBusy(false);}
   }
+  const firstUnread=replies.find(r=>r.unread)?.id;
   const page=rows.slice(0,30);
   const items=destination?page.filter(p=>isDestinationTip(p,targets)):filter==='today'?page.filter(p=>relevant(p,places)):page;
   return <div ref={root} className="mx-auto w-full max-w-2xl flex-1 scroll-mt-24 space-y-3 p-3.5 text-slate-800">
@@ -190,23 +203,33 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
         {p.expires&&!ended&&<button aria-pressed={p.confirmed} onClick={()=>send('valid',!p.confirmed)} className={chip+(p.confirmed?selected:plain)}>아직 유효해요 {p.verified}</button>}
         <div className="flex items-center gap-4 border-t border-slate-100 pt-1 text-[13px] font-medium text-slate-500 [&>button]:flex [&>button]:min-h-10 [&>button]:items-center [&>button]:gap-1.5">
           <button aria-pressed={p.liked} className={p.liked?'text-[#1E60F3]':''} onClick={()=>send('help',!p.liked)}><ThumbsUp size={16}/>도움돼요 {p.helpful}</button>
-          <button aria-expanded={thread===p.id} onClick={()=>{setReplies([]);setThread(thread===p.id?'':p.id);}}><MessageCircle size={16}/>댓글 {p.replies}{!!counts[p.id]&&<span className="text-[#1E60F3]">새 댓글 {counts[p.id]}</span>}</button>
+          <button aria-expanded={thread===p.id} onClick={()=>{
+            const next=thread===p.id?'':p.id;
+            pendingJump.current=counts[p.id]?next:'';
+            setReplies([]);
+            setThread(next);
+          }}><MessageCircle size={16}/>댓글 {p.replies}{!!counts[p.id]&&<span className="text-[#1E60F3]">새 댓글 {counts[p.id]}</span>}</button>
           <button className={'ml-auto '+(p.saved?'text-[#1E60F3]':'')} aria-pressed={p.saved} onClick={()=>send('save',!p.saved)}><Bookmark size={16} fill={p.saved?'currentColor':'none'}/>저장</button>
         </div>
         {thread===p.id&&<div className="space-y-3">
-          {replies.map(r=><div data-unread={r.unread?r.id:undefined} className="flex gap-2.5 rounded-xl bg-slate-50 p-3" key={r.id}>
+          {replies.map(r=><div data-unread={r.unread?r.id:undefined} className={'flex gap-2.5 rounded-xl p-3 '+(r.unread?'bg-[#F1F6FF]':'bg-slate-50')} key={r.id}>
             <ReplyAvatar key={r.version||'fallback'} r={r}/>
             <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500"><strong className="text-slate-700">{r.author_name} {r.official?'본사':r.author_name.endsWith('기사')?'':'기사'}</strong>{stamp(r.created_at)}{r.unread&&<span className="text-[#1E60F3]">새 댓글</span>}
               {(r.mine||hq)&&<button className="ml-auto" onClick={()=>confirm('댓글을 삭제할까요?')&&void act({action:'removeReply',id:p.id,reply:r.id})}>삭제</button>}</div>
             {r.body&&<p className="mt-1 whitespace-pre-wrap break-words text-sm">{r.body}</p>}
-            {r.photo&&<ReplyPhoto id={r.id}/>}</div>
+            {r.photo&&<ReplyPhoto id={r.id}/>}
+            {r.id===firstUnread&&replies.length>=6&&<button type="button" className="mt-1 min-h-10 text-xs font-semibold text-[#1E60F3]"
+              onClick={()=>{
+                replyBox.current?.querySelector<HTMLInputElement>('input:not([type="file"])')?.focus({preventScroll:true});
+                replyBox.current?.scrollIntoView({block:'center'});
+              }}>댓글 쓰기로 이동 ↓</button>}</div>
           </div>)}
-          <ReplyForm key={p.id} busy={busy} send={async(body,photo)=>{
+          <div ref={replyBox}><ReplyForm key={p.id} busy={busy} send={async(body,photo)=>{
             let saved=false;
             await act({action:'reply',id:p.id,body,photo},()=>{saved=true;});
             return saved;
-          }}/>
+          }}/></div>
         </div>}
       </article>;
     })}
