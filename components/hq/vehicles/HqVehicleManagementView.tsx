@@ -1,4 +1,5 @@
 'use client';
+import {HeightEditor} from '@/components/driver/TripGuide';
 import { scheduleOverlapsInterval } from '@/utils/dispatchInterval';
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -1212,6 +1213,7 @@ export const HqVehicleManagementView: React.FC<HqVehicleManagementViewProps> = (
                     </button>
                   </div>
 
+                  <HeightEditor key={selectedVehicle.uuid} id={selectedVehicle.uuid} plate={selectedVehicle.plate}/>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
                     <div className="rounded-[15px] bg-[#FAFBFD] p-4">
                       <span className="text-[11px] text-slate-400 font-medium block">제조사</span>

@@ -277,6 +277,6 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
       <button disabled={!offset} onClick={()=>{reset(offset-30);root.current?.scrollIntoView();}}><ChevronLeft size={18}/>이전</button>
       <button disabled={rows.length<=30} onClick={()=>{reset(offset+30);root.current?.scrollIntoView();}}>다음<ChevronRight size={18}/></button>
     </div>}
-    {editor!==undefined&&<Composer target={targets[0]} actor={actor} post={editor||undefined} places={places} close={()=>{setEditor(undefined);setMessage('');}} save={act} busy={busy} message={message}/>}
+    {editor!==undefined&&<Composer prefill={destination} target={targets[0]} actor={actor} post={editor||undefined} places={places} close={()=>{setEditor(undefined);setMessage('');}} save={act} busy={busy} message={message}/>}
   </div>;
 }

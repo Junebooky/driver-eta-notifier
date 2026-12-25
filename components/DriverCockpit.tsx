@@ -37,6 +37,7 @@ import { getFieldTipsCount } from '@/utils/fieldTipData';
 import { ScheduleTab } from '@/components/ScheduleTab';
 import { Board } from './discussion/Board';
 import { TodayNotice } from './discussion/TodayNotice';
+import {TripGuides,Briefing} from './driver/TripGuide';
 import { DestinationTips } from './discussion/DestinationTips';
 import { destinationPlaces, tripPlaces } from '@/utils/discussion';
 import { DriverBottomNav, type DriverTab } from '@/components/DriverBottomNav';
@@ -835,10 +836,11 @@ export default function DriverCockpit() {
   },[activeTab,profile.driverId]);
   const [unread,setUnread]=useState(false);
   const [previewId,setPreviewId]=useState('');
+  const [guideTargets,setGuideTargets]=useState<import('@/utils/discussion').Place[]>([]);
   const [discussionFilter,setDiscussionFilter]=useState('');
   const selectDriverTab = (tab: DriverTab) => {
     haptics.lightTap();
-    if(tab!=='discussion')setDiscussionFilter('');else setUnread(false);
+    if(tab!=='discussion'){setDiscussionFilter('');setGuideTargets([]);}else setUnread(false);
     if (tab === 'log') {
       setHasOpenedDrivingLog(true);
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -1812,6 +1814,8 @@ export default function DriverCockpit() {
         <A2HSBanner />
 
         {/* Tab View Switch: [운행 대시보드] vs [배차 스케줄] */}
+        <TripGuides driver={profile.driverId||''} items={sharedFieldKnowledge} navigate={handleNavigateForSchedule}
+          discuss={places=>{setGuideTargets(places);setDiscussionFilter('destination');selectDriverTab('discussion');}}>
         {activeTab === 'drive' ? (
           <div className="flex-1 p-3.5 space-y-3 animate-fade-in">
             <button type="button" onClick={()=>selectDriverTab('schedule')} className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white p-4 text-left shadow-[0_3px_18px_rgba(33,47,65,0.06)]">
@@ -1819,6 +1823,7 @@ export default function DriverCockpit() {
                 {todayTrips[0] && <span className="mt-1 block truncate text-sm text-slate-500">{todayTrips[0].pickup_time} · {todayTrips[0].customer_name} · {todayTrips[0].vehicle_plate}</span>}
               </span><span className="shrink-0 text-sm font-medium text-[#1E60F3]">일정 관리</span>
             </button>
+            <Briefing trips={todayTrips}/>
             {profile.driverId && <TodayNotice previewId={previewId} notify={setUnread} key={profile.driverId} driver={profile.driverId} places={tripPlaces(todayTrips)}
               open={filter=>{setDiscussionFilter(filter);selectDriverTab('discussion');}}/>}
             {/* 1. Origin / Destination Separate Selection & Bidirectional Swap (⇄) UX + Top 4 Quick Utility Bar */}
@@ -2002,7 +2007,7 @@ export default function DriverCockpit() {
             />
           </div>
         ) : activeTab === 'discussion' ? (
-          <Board key={profile.driverId+discussionFilter} driver={profile.driverId} places={tripPlaces(todayTrips)} targets={targets} initialFilter={discussionFilter}/>
+          <Board key={profile.driverId+discussionFilter} driver={profile.driverId} places={tripPlaces(todayTrips)} targets={guideTargets.length?guideTargets:targets} initialFilter={discussionFilter}/>
         ) : activeTab === 'schedule' ? (
           <div className="flex-1 p-3.5 animate-fade-in">
             <ScheduleTab
@@ -2027,6 +2032,7 @@ export default function DriverCockpit() {
             />
           </div>
         ) : null}
+        </TripGuides>
         {/* Keep the same editor mounted so switching tabs preserves unsaved input. */}
         {hasOpenedDrivingLog && <div hidden={activeTab !== 'log'} className="flex-1 bg-inherit">
           <DrivingLogModal key={activeBookingId || noticeDate || 'daily'} presentation="page"  isOpen={true}

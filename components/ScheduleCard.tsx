@@ -1,5 +1,7 @@
 'use client';
 
+import {GuideLink} from './driver/TripGuide';
+import {itinerary} from '@/utils/tripGuide';
 import { RouteLibrary } from './driver/RouteLibrary';
 import { schedulePoints } from '@/utils/savedRoutes';
 import { stage, sendWrite } from '@/utils/driverOutbox';
@@ -227,6 +229,7 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
           forecastLegs.map((leg) => (
             <DriverRouteLegRow
               key={leg.id}
+              trip={item}
               leg={leg}
               pickupTime={item.pickup_time}
               onNavigate={onNavigateLeg}
@@ -238,9 +241,12 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
           <div className="rounded-[13px] bg-[#F6F8FC] px-3.5 py-3.5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-bold text-[#25344D]">
-                <span className="break-words">{sanitizePlaceName(item.origin_name)}</span>
+                <GuideLink trip={item} index={0}>{sanitizePlaceName(item.origin_name)}</GuideLink>
                 <ChevronRight className="h-4 w-4 shrink-0 text-[#A8B5C8]" />
-                <span className="break-words">{sanitizePlaceName(item.destination_name)}</span>
+                {itinerary(item).slice(1,-1).map((s,i)=><React.Fragment key={i}>
+                  <GuideLink trip={item} index={i+1}>경유 {i+1} · {s.name}</GuideLink><ChevronRight size={14}/>
+                </React.Fragment>)}
+                <GuideLink trip={item} index={itinerary(item).length-1}>{sanitizePlaceName(item.destination_name)}</GuideLink>
               </div>
               {!isCancelled && (
                 <div className="flex shrink-0 items-center gap-1.5">

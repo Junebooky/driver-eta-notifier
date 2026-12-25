@@ -8,15 +8,15 @@ import {preparePhoto} from './ReplyPhoto';
 
 const shortcuts=['진입 통제','차량 정체','주차 가능','주차 불가','픽업 위치'];
 const input='w-full rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-800 outline-[#1E60F3]';
-export function Composer({actor,post,target,places,close,save,busy,message}:{
-  target?:Place;actor:string;post?:Post;places:Place[];close:()=>void;save:(data:Record<string,unknown>)=>void;busy:boolean;message:string
+export function Composer({actor,post,target,prefill,places,close,save,busy,message}:{
+  prefill?:boolean;target?:Place;actor:string;post?:Post;places:Place[];close:()=>void;save:(data:Record<string,unknown>)=>void;busy:boolean;message:string
 }){
   const ref=useRef<HTMLDialogElement>(null);
   const [body,setBody]=useState(post?.body||'');
   const [title,setTitle]=useState(post?.title||'');
   const [category,setCategory]=useState(post?.category||categories[0]);
   const [hours,setHours]=useState(post?-1:3);
-  const [place,setPlace]=useState<Place>({name:post?.place||'',lat:post?.lat,lng:post?.lng});
+  const [place,setPlace]=useState<Place>(prefill&&!post&&target?target:{name:post?.place||'',lat:post?.lat,lng:post?.lng});
   const [options,setOptions]=useState<(Place & {address?:string})[]>([]);
   const [photo,setPhoto]=useState<string|null>();
   const [processing,setProcessing]=useState(false);

@@ -14,6 +14,7 @@ const vehicleId='a0000000-0000-4000-8000-000000000009';
 let personalRoute;
 let failExpenseQuery=false;
 const portraitVersion=randomUUID();
+let measured=null;
 let boardPost,boardReplies=[];
 const commentPhotos=new Map();
 let storedReceipt,expenseRow,subscription,driverTrip, draftRow, draftWrites=0;
@@ -177,7 +178,14 @@ const provider=createServer(async(req,res)=>{
   }
  }
  if(url.pathname==='/rest/v1/drivers')return json(200,url.searchParams.get('id')===`eq.${driverId}`?[fixtureDriver]:[]);
- if(url.pathname==='/rest/v1/vehicles')return json(200,[{id:vehicleId,plate:'123가 4567',organization_id:'vip_limousine_korea',model:'테스트 차량'}]);
+ if(url.pathname==='/rest/v1/vehicles'&&req.method==='PATCH'){
+  assert.equal(url.searchParams.get('organization_id'),'eq.vip_limousine_korea');
+  assert.equal(url.searchParams.get('id'),'eq.'+vehicleId);
+  if(url.searchParams.get('measured_height_mm')!==(measured?'eq.'+measured:'is.null'))return json(200,[]);
+  measured=body.measured_height_mm;
+  return json(200,[{id:vehicleId,measured_height_mm:measured}]);
+ }
+ if(url.pathname==='/rest/v1/vehicles')return json(200,[{id:vehicleId,measured_height_mm:measured,plate:'123가 4567',organization_id:'vip_limousine_korea',model:'테스트 차량'}]);
  if(url.pathname==='/rest/v1/dispatch_requests')return json(200,[]);
  if(url.pathname==='/rest/v1/rpc/commit_dispatch_batch'){
   driverTrip=body.p_items[0].row;
@@ -314,6 +322,15 @@ try{
  assert.equal(subscription.driver_id,driverId);
  assert.equal(subscription.subscription.driverId,undefined);
  console.log('PASS driver push ownership, public config, origin and endpoint policy');
+ const dimensions={id:vehicleId,plate:'123가 4567',height:2350,previous:null};
+ const saveHeight=(session,payload)=>post('/api/fleet/heights',payload,session,{origin:base});
+ assert.equal((await saveHeight(driverCookie,dimensions)).status,403);
+ assert.equal((await saveHeight(cookie,{...dimensions,height:235})).status,400);
+ assert.equal((await saveHeight(cookie,dimensions)).status,200);
+ assert.equal((await saveHeight(cookie,dimensions)).status,409);
+ const specs=await fetch(base+'/api/fleet/heights',{headers:{cookie:driverCookie}});
+ assert.equal((await specs.json()).vehicles[0].measured_height_mm,2350);
+ console.log('PASS measured height: HQ write, driver read, stale edit protection');
  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
  const waypoints=[{name:'호텔',address:'서울 중구 1',lat:37.5,lng:127.1},{name:'행사장',address:'서울 강남구 2',lat:37.6,lng:127.2}];
  const trip={waypoints,driver_id:driverId,vehicle_id:vehicleId,customer_name:'테스트',date:today,end_date:today,

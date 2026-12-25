@@ -1,11 +1,14 @@
 'use client';
 
+import {GuideLink} from './TripGuide';
+import type {ScheduleItem} from '@/data/ferrariSchedules';
 import React from 'react';
 import { ArrowRight, MapPin, Navigation, Clock3, AlertTriangle } from 'lucide-react';
 import type { DriverEventLeg } from '@/utils/driverEventFavorites';
 import { RouteForecastChip } from '@/components/driver/RouteForecastChip';
 
 type Props = {
+  trip?:ScheduleItem;
   leg: DriverEventLeg;
   pickupTime?: string;
   onNavigate?: (leg: DriverEventLeg) => void;
@@ -20,8 +23,12 @@ type Props = {
  * Intermediate-stop timestamps are itinerary times, not verified departure times.
  */
 export function DriverRouteLegRow({
-  leg, pickupTime, onNavigate, onPredict, disabled = false, compact = false,
+  trip, leg, pickupTime, onNavigate, onPredict, disabled = false, compact = false,
 }: Props) {
+  const name=(end:boolean)=>{
+    const label=(end?leg.destination:leg.origin).name||'장소 미지정';
+    return trip?<GuideLink trip={trip} index={leg.index+Number(end)}>{label}</GuideLink>:label;
+  };
   const allowed = leg.ready && !leg.samePlace && !disabled;
   const time = leg.samePlace ? (leg.destination.time || leg.origin.time) :
     leg.index === 0 ? (pickupTime || leg.origin.time) : leg.origin.time;
@@ -37,12 +44,12 @@ export function DriverRouteLegRow({
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] font-bold leading-relaxed text-[#25344D]">
             {leg.samePlace ? (
-              <span className="break-words">{leg.destination.name || '장소 미지정'} · 이동 없음</span>
+              <span className="break-words">{name(true)} · 이동 없음</span>
             ) : (
               <>
-                <span className="break-words">{leg.origin.name || '장소 미지정'}</span>
+                <span className="break-words">{name(false)}</span>
                 <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#A8B5C8]" aria-hidden="true" />
-                <span className="break-words">{leg.destination.name || '장소 미지정'}</span>
+                <span className="break-words">{name(true)}</span>
               </>
             )}
           </div>
