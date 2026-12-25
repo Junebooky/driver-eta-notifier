@@ -45,6 +45,15 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
   const [editor,setEditor]=useState<Post|null|undefined>();
   const [menu,setMenu]=useState('');
   const [thread,setThread]=useState('');
+  const [parent,setParent]=useState('');
+  const [mention,setMention]=useState('');
+  const [people,setPeople]=useState<{id:string;name:string}[]>([]);
+  const [picker,setPicker]=useState(false);
+  function clearTargets(){setParent('');setMention('');setPicker(false);}
+  function focusReply(){
+    replyBox.current?.querySelector<HTMLInputElement>('input:not([type="file"])')?.focus({preventScroll:true});
+    replyBox.current?.scrollIntoView({block:'center'});
+  }
   const pendingJump=useRef('');
   const replyBox=useRef<HTMLDivElement>(null);
   const [replies,setReplies]=useState<Reply[]>([]);
@@ -130,7 +139,7 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
     return ()=>{live=false;observer.disconnect();clearTimeout(timer);};
   },[thread,actor,replies,editor]);
   function reset(page=0){
-    pendingJump.current='';setMenu('');setThread('');setReplies([]);setFocus('');setOffset(page);
+    clearTargets();pendingJump.current='';setMenu('');setThread('');setReplies([]);setFocus('');setOffset(page);
     setMessage('');
   }
   async function act(data:Record<string,unknown>,onSaved?:()=>void){
@@ -147,6 +156,11 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
       setEditor(undefined);refresh();onSaved?.();
     }catch(e){setMessage(problem(e));}
     finally{lock.current=false;setBusy(false);}
+  }
+  const byId=new Map(replies.map(r=>[r.id,r]));
+  function quote(id:string){
+    const r=byId.get(id);
+    return r?r.author_name+' · '+(r.body||'사진'):'삭제된 댓글';
   }
   const firstUnread=replies.find(r=>r.unread)?.id;
   const page=rows.slice(0,30);
@@ -174,6 +188,8 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
     {items.filter(p=>!focus||!items.some(row=>row.id===focus)||p.id===focus).map(p=>{
       const send=(action:string,enabled=true)=>void act({action,id:p.id,enabled});
       const ended=closed(p);
+      const last=p.checked_at||p.updated_at;
+      const stale=Date.now()-Date.parse(last)>=30*86400000;
       return <article key={p.id} className="space-y-3 rounded-2xl bg-white p-4 shadow-[0_3px_18px_#0f172a08]">
         <div className="flex items-center gap-2 text-xs text-slate-500">
           <strong className="truncate text-sm text-slate-800">{p.author_name}{!p.official&&!p.author_name.endsWith('기사')&&' 기사'}</strong>
@@ -200,10 +216,17 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
         {p.title&&<h2 className="break-words font-bold">{p.title}</h2>}
         <p className="whitespace-pre-wrap break-words text-[15px] leading-6">{p.body}</p>
         {p.photo&&<img src={api+'?photo=1&id='+p.id+'&v='+encodeURIComponent(p.updated_at)} loading="lazy" alt="현장 사진" className="max-h-96 w-full rounded-xl object-contain"/>}
-        {p.expires&&!ended&&<button aria-pressed={p.confirmed} onClick={()=>send('valid',!p.confirmed)} className={chip+(p.confirmed?selected:plain)}>아직 유효해요 {p.verified}</button>}
+        {!ended&&(p.expires||tipCategories.includes(p.category))&&<div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <span>{p.checked_at?'현장 확인 ':'등록·수정 '}{stamp(last)}</span>
+          {stale&&<strong className="text-amber-700">30일 경과 · 재확인 필요</strong>}
+          <button className={chip+(p.confirmed?selected:plain)} disabled={busy}
+            onClick={()=>p.confirmed&&!stale?send('valid',false):void act({action:'confirm',id:p.id,version:p.updated_at})}>
+            {p.confirmed&&!stale?'확인 취소':stale?'현장 재확인':'아직 유효해요'} {p.verified}</button>
+        </div>}
         <div className="flex items-center gap-4 border-t border-slate-100 pt-1 text-[13px] font-medium text-slate-500 [&>button]:flex [&>button]:min-h-10 [&>button]:items-center [&>button]:gap-1.5">
           <button aria-pressed={p.liked} className={p.liked?'text-[#1E60F3]':''} onClick={()=>send('help',!p.liked)}><ThumbsUp size={16}/>도움돼요 {p.helpful}</button>
           <button aria-expanded={thread===p.id} onClick={()=>{
+            clearTargets();
             const next=thread===p.id?'':p.id;
             pendingJump.current=counts[p.id]?next:'';
             setReplies([]);
@@ -216,18 +239,35 @@ export function Board({targets=[],places=[],driver,promote,initialFilter=''}:{
             <ReplyAvatar key={r.version||'fallback'} r={r}/>
             <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500"><strong className="text-slate-700">{r.author_name} {r.official?'본사':r.author_name.endsWith('기사')?'':'기사'}</strong>{stamp(r.created_at)}{r.unread&&<span className="text-[#1E60F3]">새 댓글</span>}
+              <button disabled={busy} className="py-2 font-semibold text-[#1E60F3]" onClick={()=>{setParent(r.id);focusReply();}}>답글</button>
               {(r.mine||hq)&&<button className="ml-auto" onClick={()=>confirm('댓글을 삭제할까요?')&&void act({action:'removeReply',id:p.id,reply:r.id})}>삭제</button>}</div>
+            {r.parent_id&&<blockquote className="my-1 truncate border-l-2 border-slate-300 pl-2 text-xs text-slate-500">{quote(r.parent_id)}</blockquote>}
+            {r.mention_name&&<strong className="text-sm text-[#1E60F3]">@{r.mention_name}</strong>}
             {r.body&&<p className="mt-1 whitespace-pre-wrap break-words text-sm">{r.body}</p>}
             {r.photo&&<ReplyPhoto id={r.id}/>}
             {r.id===firstUnread&&replies.length>=6&&<button type="button" className="mt-1 min-h-10 text-xs font-semibold text-[#1E60F3]"
-              onClick={()=>{
-                replyBox.current?.querySelector<HTMLInputElement>('input:not([type="file"])')?.focus({preventScroll:true});
-                replyBox.current?.scrollIntoView({block:'center'});
-              }}>댓글 쓰기로 이동 ↓</button>}</div>
+              onClick={focusReply}>댓글 쓰기로 이동 ↓</button>}</div>
           </div>)}
-          <div ref={replyBox}><ReplyForm key={p.id} busy={busy} send={async(body,photo)=>{
+          <div ref={replyBox} className="space-y-2">
+            {parent&&<button className="flex w-full gap-2 rounded-xl bg-slate-50 p-3 text-xs" aria-label="답글 취소" onClick={()=>setParent('')}>
+              <span className="flex-1 truncate text-left">{quote(parent)}에 답글</span>취소</button>}
+            <div className="flex items-center gap-2 text-sm text-[#1E60F3]">
+              <button className="min-h-10" disabled={busy} onClick={async()=>{
+                if(picker){setPicker(false);setMention('');return;}
+                try{
+                  const r=await request('?people=1');
+                  if(r.actor!==actor||!r.data.length)throw Error('멘션할 기사가 없습니다.');
+                  setPeople(r.data);setPicker(true);
+                }catch(e){setMessage(problem(e));}
+              }}>{picker?'멘션 취소':'@ 기사 멘션'}</button>
+              {picker&&<select aria-label="멘션할 기사" className="min-w-0 flex-1 rounded-xl bg-slate-50 p-3" value={mention} onChange={e=>setMention(e.target.value)}>
+                <option value="">기사 선택</option>
+                {people.map((person,i)=><option key={person.id} value={person.id}>{person.name}{people.filter(x=>x.name===person.name).length>1?' ('+(i+1)+')':''}</option>)}
+              </select>}
+            </div>
+            <ReplyForm key={p.id} busy={busy} send={async(body,photo)=>{
             let saved=false;
-            await act({action:'reply',id:p.id,body,photo},()=>{saved=true;});
+            await act({action:'reply',id:p.id,body,photo,parent:parent||undefined,mention:mention||undefined},()=>{clearTargets();saved=true;});
             return saved;
           }}/></div>
         </div>}

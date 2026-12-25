@@ -855,6 +855,10 @@ export default function DriverCockpit() {
     let cancelled=false;
     async function openNotice(){
       const hash=window.location.hash;
+      if(hash==='#discussion-inbox'){
+        history.replaceState(history.state,'',location.pathname+location.search);
+        setDiscussionFilter('inbox');selectDriverTab('discussion');return;
+      }
       if(hash==='#discussion'){history.replaceState(history.state,'',location.pathname+location.search);selectDriverTab('discussion');return;}
       if(hash.startsWith('#pickup?booking=')){selectDriverTab('schedule');return;}
       if(hash!=='#schedule' && !hash.startsWith('#log?'))return;
@@ -1998,7 +2002,7 @@ export default function DriverCockpit() {
             />
           </div>
         ) : activeTab === 'discussion' ? (
-          <Board key={profile.driverId} driver={profile.driverId} places={tripPlaces(todayTrips)} targets={targets} initialFilter={discussionFilter}/>
+          <Board key={profile.driverId+discussionFilter} driver={profile.driverId} places={tripPlaces(todayTrips)} targets={targets} initialFilter={discussionFilter}/>
         ) : activeTab === 'schedule' ? (
           <div className="flex-1 p-3.5 animate-fade-in">
             <ScheduleTab

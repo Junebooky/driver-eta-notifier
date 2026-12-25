@@ -25,7 +25,7 @@ export function parseSubscription(input:unknown):PushSubscription|null{
 export function publicKey(){
   return process.env.DRIVER_VAPID_PRIVATE_KEY && process.env.DRIVER_VAPID_PUBLIC_KEY || '';
 }
-type Event={ttl?:number;kind:'departure'|'remind'|'complete'|'review'|'test'; booking?:string; date?:string};
+type Event={ttl?:number;kind:'discussion'|'departure'|'remind'|'complete'|'review'|'test'; booking?:string; date?:string};
 type Destination={endpoint_hash:string;subscription:PushSubscription;session_id:string;user_id:string};
 export async function deliver(row:Destination,event:Event){
   const sub=parseSubscription(row.subscription);

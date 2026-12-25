@@ -106,6 +106,7 @@ const provider=createServer(async(req,res)=>{
  if(url.pathname==='/rest/v1/rpc/discussion_replies'){
   const {p_org,p_actor,p_action,p_data:d}=body;
   assert.equal(p_org,'vip_limousine_korea');
+  if(p_action==='freshness')return json(200,{});
   if(p_action==='avatar')return json(200,d.version===portraitVersion&&boardReplies.some(r=>r.id===d.id)?
     {driver:driverId,path:p_org+'/drivers/profiles/'+driverId+'/profile.png'}:null);
   if(p_action==='comments')return json(200,boardReplies.map(r=>({...r,portrait:r.id,version:portraitVersion})));
@@ -116,8 +117,8 @@ const provider=createServer(async(req,res)=>{
   const count=boardReplies.filter(r=>r.unread).length;
   return json(200,count&&p_actor===driverId?{[boardPost.id]:count}:{});
  }
- if(url.pathname==='/rest/v1/rpc/discussion_board'||url.pathname==='/rest/v1/rpc/discussion_photo_reply'){
-  if(body.p_action==='reply'&&body.p_data.photo)assert.equal(url.pathname,'/rest/v1/rpc/discussion_photo_reply');
+ if(url.pathname==='/rest/v1/rpc/discussion_board'||url.pathname==='/rest/v1/rpc/discussion_send'){
+  if(body.p_action==='reply'&&body.p_data.photo)assert.equal(url.pathname,'/rest/v1/rpc/discussion_send');
   const {p_org,p_actor,p_name,p_action,p_data:d,p_hq}=body;
   assert.equal(p_org,'vip_limousine_korea');
   if(!p_hq)assert.equal(p_actor,driverId);
@@ -387,6 +388,8 @@ try{
  const read={action:'seen',id:boardPost.id,ids:[incoming.id]};
  assert.equal((await writeBoard({...read,ids:['invalid']})).status,400);
  assert.deepEqual((await (await writeBoard(read)).json()).unread,{});
+ assert.equal((await writeBoard({action:'reply',id:boardPost.id,body:'test',parent:'bogus'})).status,400);
+ assert.equal((await writeBoard({action:'reply',id:boardPost.id,body:'test',mention:'bogus'})).status,400);
  const photoReply={action:'reply',id:boardPost.id,body:''};
  assert.equal((await writeBoard(photoReply)).status,400);
  assert.equal((await writeBoard({...photoReply,photo:'data:image/jpeg;base64,AAAA'})).status,400);

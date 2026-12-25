@@ -61,12 +61,12 @@ export function DriverPushSettings({driver}:{driver:string}){
   }
   return <section className="space-y-2 rounded-2xl bg-slate-50 px-4 py-3 text-xs text-slate-500">
     <div className="flex items-center justify-between gap-2">
-      <h3 className="text-sm font-semibold text-slate-800">이 기기 운행 알림</h3>
-      {key && <button type="button" role="switch" aria-checked={enabled} aria-label="이 기기 운행 알림" disabled={busy}
+      <h3 className="text-sm font-semibold text-slate-800">이 기기 운행·토론 알림</h3>
+      {key && <button type="button" role="switch" aria-checked={enabled} aria-label="이 기기 운행·토론 알림" disabled={busy}
         onClick={()=>void change(enabled?'disable':'enable')}
         className="rounded-xl bg-white px-4 py-2 text-[#1E60F3] disabled:opacity-50">{enabled?'알림 끄기':'알림 켜기'}</button>}
     </div>
-    <p>스마트 출발, 일정 재확인, 운행 종료 후 일지 작성, 일지 보완 요청</p>
+    <p>스마트 출발, 일정 재확인, 운행 종료 후 일지 작성, 일지 보완 요청, 댓글·답글·멘션</p>
     {enabled && <button type="button" disabled={busy} onClick={()=>void change('test')} className="py-2 font-medium text-[#1E60F3]">테스트 알림 받기</button>}
     {message && <p role="status">{message}</p>}
   </section>;
