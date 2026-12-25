@@ -1,4 +1,7 @@
 'use client';
+import {itinerary} from '@/utils/tripGuide';
+import type {ScheduleItem} from '@/data/ferrariSchedules';
+import {remainingVisits} from '@/utils/remainingVisits';
 import { unknownPlace } from '@/utils/quickStop';
 import { MonthlyStatsButton } from './driver/MonthlyStats';
 import { TripReview, type ReviewAction } from './driver/TripReview';
@@ -327,8 +330,14 @@ const DrivingLogModalContent: React.FC<{
     setLogData(previous => withCurrentProfilePassenger(previous, driverProfile.passengerName));
   }, [driverProfile.passengerName]);
 
+  const [planned,setPlanned]=useState<ScheduleItem>();
+  const linked=planned?.id===bookingId&&planned?.date===logData.rawDate&&logData.status==='draft'&&!logData.isDemoFixture?planned:undefined;
+  const bookedCount=linked?.passenger_count;
+  const countText=logData.passengerCount||(bookedCount&&bookedCount>1?bookedCount+'명':'');
+  const remaining=linked?remainingVisits(itinerary(linked),logData.stops):[];
   // Customer/company belongs to the HQ booking, not the driver's passenger profile.
   useEffect(() => {
+    setPlanned(undefined);
     if (!bookingId) return;
     const abort = new AbortController();
     void fetch(`/api/schedules?date=${encodeURIComponent(logData.rawDate)}`, {
@@ -339,12 +348,16 @@ const DrivingLogModalContent: React.FC<{
       const booking = Array.isArray(data.schedules)
         ? data.schedules.find((item: { id?: string }) => String(item.id) === String(bookingId))
         : null;
-      if (!booking || abort.signal.aborted) return;
+      if (!booking || abort.signal.aborted||booking.driver_id!==driverProfile.driverId||booking.status==='cancelled'||booking.dispatch_status==='cancelled') return;
+      setPlanned(booking);
       const customerName = typeof booking.customer_name === 'string' ? booking.customer_name.trim() : '';
-      setLogData(previous => previous.clientName === customerName ? previous : { ...previous, clientName: customerName });
+      setLogData(previous => previous.status!=='draft'||previous.isDemoFixture ? previous : {
+        ...previous,clientName:customerName||previous.clientName,
+        carNumber:previous.carNumber||booking.vehicle_plate||'',vehicleId:previous.vehicleId||booking.vehicle_id
+      });
     }).catch(() => { });
     return () => abort.abort();
-  }, [bookingId, logData.rawDate]);
+  }, [bookingId, logData.rawDate,driverProfile.driverId]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -724,8 +737,8 @@ const DrivingLogModalContent: React.FC<{
         clockIn: logData.clockIn,
         clockOut: logData.clockOut,
         totalDutyHours: logData.totalDutyHours,
-        passengerCount: logData.passengerCount
-          ? Number(String(logData.passengerCount).replace(/[^0-9]/g, '')) || undefined
+        passengerCount: countText
+          ? Number(String(countText).replace(/[^0-9]/g, '')) || undefined
           : undefined,
         startKm: logData.startKm,
         endKm: logData.endKm,
@@ -1075,7 +1088,7 @@ const DrivingLogModalContent: React.FC<{
                 <div className="flex items-center justify-between gap-3 py-3">
                   <span className="shrink-0 text-xs sm:text-[13px] font-bold text-slate-500">탑승 인원</span>
                   <span className="text-sm sm:text-[15px] font-black text-slate-900">
-                    {logData.passengerCount || '미확인'}
+                    {countText || '미확인'}{!logData.passengerCount&&countText?' · 예약 기준':''}
                   </span>
                 </div>
                 {logData.clientName && (
@@ -1088,7 +1101,7 @@ const DrivingLogModalContent: React.FC<{
                 )}
               </div>
               <p className="mt-3 text-[11.5px] sm:text-xs font-medium leading-relaxed text-slate-400">
-                승객명은 프로필 설정에서 관리합니다. 인원은 승객명에 &apos;외 1명&apos; 또는 &apos;총 2명&apos;처럼 명시된 경우에만 계산됩니다.
+                {linked?'프로필에 명시한 인원을 우선합니다. 예약 인원 1명은 기본값일 수 있어 자동 입력하지 않습니다.':'승객명과 인원은 프로필에서 관리합니다.'}
               </p>
             </div>
           </section>
@@ -1285,6 +1298,14 @@ const DrivingLogModalContent: React.FC<{
               )}
             </div>
 
+            {remaining.length>0&&<details className="rounded-xl bg-slate-50 p-3 text-sm">
+              <summary className="cursor-pointer font-semibold text-[#1E60F3]">예약지에서 추가 · 남은 장소 {remaining.length}곳</summary>
+              <p className="my-2 text-xs text-slate-500">실제로 방문한 곳만 선택하고 실제 시각을 입력하세요.</p>
+              {remaining.map(({stop,index})=><button key={index} type="button" className="flex min-h-11 w-full items-center gap-2 text-left" onClick={()=>editRecord({
+                id:'planned-'+crypto.randomUUID(),place:stop.name,address:stop.address,time:'',
+                ...(stop.isPoiConfirmed?{lat:stop.lat,lng:stop.lng}:{})
+              })}><span className="text-slate-400">{index+1}</span>{stop.name}<span className="ml-auto text-xs text-slate-500">{stop.time?'예정 '+stop.time:'추가'}</span></button>)}
+            </details>}
             {!logData.isDemoFixture && <LogMap key={logData.reportId+logData.status} stops={logData.stops} date={logData.rawDate}
               clockIn={logData.clockIn} submitted={logData.status==='submitted'}/>}
             {/* Timeline List or Empty State */}

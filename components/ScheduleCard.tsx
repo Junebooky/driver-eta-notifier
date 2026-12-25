@@ -1,5 +1,6 @@
 'use client';
 
+import {Handover} from './driver/Handover';
 import {GuideLink} from './driver/TripGuide';
 import {itinerary} from '@/utils/tripGuide';
 import { RouteLibrary } from './driver/RouteLibrary';
@@ -174,6 +175,7 @@ export const ScheduleCard: React.FC<ScheduleCardProps> = ({
           {isStaleAck && <span className="rounded-[9px] bg-[#FCF4E9] px-2 py-1 text-[#9A6B30]">변경 배차 · 재확인 필요 (v{item.version})</span>}
           {item.place_verified === false && <span className="inline-flex items-center gap-1 rounded-[9px] bg-[#FCF4E9] px-2 py-1 text-[#9A6B30]"><AlertTriangle className="h-3 w-3" />관리자 위치 확인 필요</span>}
         </div>
+        {onOpenLog && !isCancelled && <Handover trip={item}/>}
         {onOpenLog && !isCancelled && <button type="button" onClick={()=>onOpenLog(item)} className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700">운행일지</button>}
         {routePoints && item.driver_id && !isCancelled && <RouteLibrary driverId={item.driver_id} current={routePoints}/>}
         {onCopy && !isCancelled && (

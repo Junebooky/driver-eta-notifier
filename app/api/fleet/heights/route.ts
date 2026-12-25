@@ -2,7 +2,7 @@ import {verifyServerAuth,requireHqAdmin} from '@/lib/auth/serverAuth';
 import {supabaseAdmin} from '@/lib/supabase/server';
 import {privateJson,sameOrigin,boundedBody,UUID} from '@/lib/driverReports/http';
 
-const fields='id,plate,model,measured_height_mm';
+const fields='id,plate,model,measured_height_mm,height_spec';
 const fail=(status:number)=>privateJson({ok:false},status);
 export async function GET(req:Request){
   const {ok,session}=await verifyServerAuth(req);

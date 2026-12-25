@@ -2,7 +2,7 @@
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import type {ScheduleItem} from '@/data/ferrariSchedules';
 import type {FieldKnowledgeItem} from '@/types/fieldKnowledge';
-import {assigned,clearance,guideFor,itinerary,type FleetHeight} from '@/utils/tripGuide';
+import {reference,assigned,clearance,guideFor,itinerary,type FleetHeight} from '@/utils/tripGuide';
 import {fieldKnowledgeGuideRows} from '@/utils/fieldKnowledgeGuideDisplay';
 import {destinationPlaces,isDestinationTip,type Place,type Post} from '@/utils/discussion';
 import {getEventRouteLegs,scheduleToEventRoute,type DriverEventLeg} from '@/utils/driverEventFavorites';
@@ -13,6 +13,15 @@ async function fleet():Promise<FleetHeight[]>{
   const res=await fetch(api,{cache:'no-store'});
   if(!res.ok)throw Error();
   return (await res.json()).vehicles;
+}
+function Spec({car}:{car?:FleetHeight}){
+  const spec=reference(car);
+  if(!spec)return null;
+  return <p className="my-1 text-xs leading-5 text-slate-600">
+    {spec.mm?'공개 제원 '+spec.mm.toLocaleString('ko-KR')+'mm · ':''}{spec.label}
+    {spec.source.startsWith('https://')&&<a href={spec.source} target="_blank" rel="noreferrer" className="ml-2 underline">출처</a>}
+    {!car?.measured_height_mm&&<span className="block">연식·특장에 따라 다릅니다. 진입 전 실제 높이를 확인하세요.</span>}
+  </p>;
 }
 export function HeightEditor({id,plate}:{id:string;plate:string}){
   const [row,setRow]=useState<FleetHeight>();
@@ -40,6 +49,7 @@ export function HeightEditor({id,plate}:{id:string;plate:string}){
       setRow((await res.json()).vehicle);setStatus('저장 완료');
     }catch{setStatus('저장 실패');}finally{setBusy(false);}
   }}>
+    <Spec car={row}/>
     <label className="flex flex-wrap items-center gap-2">실측 전고 (mm)
       <input type="number" min="1000" max="5000" step="1" disabled={!row||busy} placeholder="미확인" className="w-24 rounded-lg bg-white p-2" value={input}
         onChange={e=>{setInput(e.target.value);setStatus('');}}/>
@@ -149,7 +159,7 @@ function GuidePanel({trip,index,driver,close,discuss,navigate}:Pick<Props,'drive
       {stop.address&&<p className="text-xs text-slate-500">{stop.address}</p>}
       <section className="space-y-1 rounded-xl bg-slate-50 p-3">
         <strong>{car?.plate||trip.vehicle_plate||'차량 미지정'} · {car?.model||trip.vehicle_model||'차종 미확인'}</strong>
-        <p>{check.dimensions}</p>
+        <p>{check.dimensions}</p><Spec car={car}/>
         <p className={check.reason?'font-bold text-rose-700':'text-xs text-slate-600'}>{check.reason||check.detail}</p>
       </section>
       {stop.notes&&<p className="break-words">{stop.notes}</p>}

@@ -69,6 +69,7 @@ const AddScheduleModalContent: React.FC<{
 }> = ({ onClose, onSave, editingStop, onOpenMapSearch, selectedLocationFromMap }) => {
   // Derive initial values purely
   const [time, setTime] = useState(() => {
+    if (editingStop?.id.startsWith('planned-')&&!editingStop.time) return '';
     if (editingStop?.time) return editingStop.time;
     if (editingStop?.isDraftNavigation) return '';
     if (editingStop?.departureTime) return editingStop.departureTime;
