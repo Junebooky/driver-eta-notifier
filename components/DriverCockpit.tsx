@@ -37,6 +37,7 @@ import { getFieldTipsCount } from '@/utils/fieldTipData';
 import { ScheduleTab } from '@/components/ScheduleTab';
 import { Board } from './discussion/Board';
 import { TodayNotice } from './discussion/TodayNotice';
+import {Nearby} from './driver/Nearby';
 import {TripGuides,Briefing} from './driver/TripGuide';
 import { DestinationTips } from './discussion/DestinationTips';
 import { destinationPlaces, tripPlaces } from '@/utils/discussion';
@@ -1823,6 +1824,7 @@ export default function DriverCockpit() {
                 {todayTrips[0] && <span className="mt-1 block truncate text-sm text-slate-500">{todayTrips[0].pickup_time} · {todayTrips[0].customer_name} · {todayTrips[0].vehicle_plate}</span>}
               </span><span className="shrink-0 text-sm font-medium text-[#1E60F3]">일정 관리</span>
             </button>
+            {profile.driverId&&<Nearby key={profile.driverId} destination={destination} trips={todayTrips} navi={profile.defaultNavi}/>}
             <Briefing trips={todayTrips}/>
             {profile.driverId && <TodayNotice previewId={previewId} notify={setUnread} key={profile.driverId} driver={profile.driverId} places={tripPlaces(todayTrips)}
               open={filter=>{setDiscussionFilter(filter);selectDriverTab('discussion');}}/>}

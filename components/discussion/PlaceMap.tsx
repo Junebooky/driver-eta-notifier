@@ -3,7 +3,7 @@ import {project} from '@/utils/logMapCanvas';
 import {located} from '@/utils/logMap';
 import type {Post} from '@/utils/discussion';
 
-export function PlaceMap({posts,choose,focus}:{posts:Post[];choose:(id:string)=>void;focus:string}){
+export function PlaceMap({posts,choose,focus,nearby=false}:{posts:Pick<Post,'id'|'place'|'lat'|'lng'>[];nearby?:boolean;choose:(id:string)=>void;focus:string}){
   const [error,setError]=useState(false);
   const pins=posts.filter(p=>located(p)).map(p=>({...project(p as Required<Post>),post:p}));
   if(!pins.length)return null;
@@ -20,14 +20,14 @@ export function PlaceMap({posts,choose,focus}:{posts:Post[];choose:(id:string)=>
   return <div className="space-y-2">
     <div className="relative aspect-[3/2] overflow-hidden rounded-2xl bg-slate-100">
       {tiles}
-      {pins.map(({x,y,post},i)=><button key={post.id} aria-label={post.place+' 글 보기'}
+      {pins.map(({x,y,post},i)=><button key={post.id} aria-label={post.place+(nearby?' 위치 보기':' 글 보기')}
         style={{left:(x*size-x0)/3.6+'%',top:(y*size-y0)/2.4+'%'}}
         className={'absolute size-8 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white text-xs font-bold text-white shadow '+(focus===post.id?'z-10 bg-[#1E60F3]':'bg-slate-700')}
-        onClick={()=>choose(focus===post.id?'':post.id)}>{i+1}</button>)}
+        onClick={()=>choose(focus===post.id?'':post.id)}>{nearby&&i===0?'◎':nearby?i:i+1}</button>)}
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="absolute bottom-0 right-0 bg-white/95 px-1 text-[10px]">© OpenStreetMap contributors</a>
     </div>
     <p className="text-xs text-slate-500">{error?'배경 지도 연결 실패 · ':''}현재 목록의 대략적인 위치입니다.</p>
     <div className="flex gap-1 overflow-x-auto">{pins.map(({post:p},i)=><button key={p.id} onClick={()=>choose(focus===p.id?'':p.id)}
-      className={'shrink-0 rounded-xl px-3 py-2 text-xs '+(focus===p.id?'bg-blue-100 text-blue-700':'bg-white')}>{i+1} · {p.place}</button>)}</div>
+      className={'shrink-0 rounded-xl px-3 py-2 text-xs '+(focus===p.id?'bg-blue-100 text-blue-700':'bg-white')}>{nearby&&i===0?'◎':nearby?i:i+1} · {p.place}</button>)}</div>
   </div>;
 }

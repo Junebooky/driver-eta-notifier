@@ -89,6 +89,11 @@ const provider=createServer(async(req,res)=>{
  }
  const matches=row=>row && [...url.searchParams].every(([key,value])=>
    value.startsWith('eq.') ? String(row[key])===value.slice(3) : value!=='is.null' || row[key]==null);
+ if(url.pathname==='/rest/v1/discussions'){
+   assert.equal(url.searchParams.get('org'),'eq.vip_limousine_korea');
+   assert.ok(url.searchParams.get('or').includes('expires.gt.'));
+   return json(200,[{place:'테스트 야외 주차장',lat:37.501,lng:127,title:'대기 장소',body:'정문 밖',updated_at:new Date().toISOString()}]);
+ }
  if(url.pathname==='/rest/v1/discussion_comments'){
   assert.equal(url.searchParams.get('org'),'eq.vip_limousine_korea');
   const bytes=commentPhotos.get(url.searchParams.get('id').slice(3));
@@ -204,7 +209,7 @@ const provider=createServer(async(req,res)=>{
 });
 await new Promise((resolve,reject)=>{provider.once('error',reject);provider.listen(providerPort,'127.0.0.1',resolve);});
 const server=spawn(process.execPath,['node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p',port],{
- stdio:['ignore','pipe','pipe'],env:{...process.env,DRIVER_VAPID_PUBLIC_KEY:'fixture-public',DRIVER_VAPID_PRIVATE_KEY:'fixture-private',NODE_ENV:'production',DEV_AUTH_ENABLED:'true',COCKPIT_AUTH_SECRET:randomBytes(32).toString('hex'),
+ stdio:['ignore','pipe','pipe'],env:{...process.env,KAKAO_REST_API_KEY:'',TMAP_API_KEY:'',DRIVER_VAPID_PUBLIC_KEY:'fixture-public',DRIVER_VAPID_PRIVATE_KEY:'fixture-private',NODE_ENV:'production',DEV_AUTH_ENABLED:'true',COCKPIT_AUTH_SECRET:randomBytes(32).toString('hex'),
  SUPABASE_URL:`http://127.0.0.1:${providerPort}`,SUPABASE_ANON_KEY:'isolated-anon-key',SUPABASE_SERVICE_ROLE_KEY:'isolated-service-key',GEMINI_API_KEY:''},
 });
 let logs='';server.stdout.on('data',x=>logs+=x);server.stderr.on('data',x=>logs+=x);
@@ -322,6 +327,19 @@ try{
  assert.equal(subscription.driver_id,driverId);
  assert.equal(subscription.subscription.driverId,undefined);
  console.log('PASS driver push ownership, public config, origin and endpoint policy');
+ const nearby={lat:37.5,lng:127,kind:'waiting',radius:500};
+ const searchNearby=(payload,session=driverCookie,origin=base)=>post('/api/driver/nearby',payload,session,{origin});
+ assert.equal((await searchNearby(nearby,cookie)).status,403);
+ assert.equal((await searchNearby(nearby,driverCookie,'https://other.invalid')).status,403);
+ for(const field of [{kind:'__proto__'},{radius:100000},{lat:0},{lng:'127'}])
+   assert.equal((await searchNearby({...nearby,...field})).status,400);
+ const near=await searchNearby(nearby);
+ assert.match(near.headers.get('cache-control'),/no-store/);
+ const resultNearby=await near.json();
+ assert.equal(resultNearby.providerError,true);
+ assert.equal(resultNearby.rows[0].meters,111);
+ assert.equal((await (await searchNearby({...nearby,kind:'toilet'})).json()).rows.length,0);
+ console.log('PASS nearby driver, origin, coordinates, radius and offline provider fallback');
  const dimensions={id:vehicleId,plate:'123가 4567',height:2350,previous:null};
  const saveHeight=(session,payload)=>post('/api/fleet/heights',payload,session,{origin:base});
  assert.equal((await saveHeight(driverCookie,dimensions)).status,403);
